@@ -5714,8 +5714,9 @@ _libssh2_dh_key_pair(_libssh2_dh_ctx *dhctx, _libssh2_bn *public,
                      _libssh2_bn_ctx *bnctx)
 {
     /* Generate x and e */
-    BN_rand(*dhctx, group_order * 8 - 1, 0, -1);
-    BN_mod_exp(public, g, *dhctx, p, bnctx);
+    if(!BN_rand(*dhctx, (group_order * 8) - 1, 0, -1) ||
+       !BN_mod_exp(public, g, *dhctx, p, bnctx))
+        return -1;
     return 0;
 }
 
@@ -5725,7 +5726,8 @@ _libssh2_dh_secret(_libssh2_dh_ctx *dhctx, _libssh2_bn *secret,
                    _libssh2_bn_ctx *bnctx)
 {
     /* Compute the shared secret */
-    BN_mod_exp(secret, f, *dhctx, p, bnctx);
+    if(!BN_mod_exp(secret, f, *dhctx, p, bnctx))
+        return -1;
     return 0;
 }
 
