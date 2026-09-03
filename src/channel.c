@@ -256,14 +256,21 @@ _libssh2_channel_open(LIBSSH2_SESSION * session, const char *channel_type,
                 goto channel_error;
             }
 
+            packet_size = _libssh2_ntohu32(session->open_data + 13);
+
+            if(!packet_size) {
+                _libssh2_error(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
+                               "Invalid packet size received from server");
+                goto channel_error;
+            }
+
             session->open_channel->remote.id =
                 _libssh2_ntohu32(session->open_data + 5);
             session->open_channel->local.window_size =
                 _libssh2_ntohu32(session->open_data + 9);
             session->open_channel->local.window_size_initial =
                 _libssh2_ntohu32(session->open_data + 9);
-            session->open_channel->local.packet_size =
-                _libssh2_ntohu32(session->open_data + 13);
+            session->open_channel->local.packet_size = packet_size;
             _libssh2_debug((session, LIBSSH2_TRACE_CONN,
                            "Connection Established - ID: %u/%u win: %u/%u"
                            " pack: %u/%u",

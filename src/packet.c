@@ -156,6 +156,15 @@ packet_queue_listener(LIBSSH2_SESSION * session, unsigned char *data,
                         break;
                     }
 
+                    if(!listen_state->packet_size) {
+                        _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                                       "Invalid packet size received from "
+                                       "server"));
+                        failure_code = SSH_OPEN_CONNECT_FAILED;
+                        listen_state->state = libssh2_NB_state_sent;
+                        break;
+                    }
+
                     channel = LIBSSH2_CALLOC(session, sizeof(LIBSSH2_CHANNEL));
                     if(!channel) {
                         _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
@@ -362,6 +371,13 @@ packet_x11_open(LIBSSH2_SESSION * session, unsigned char *data,
 
     if(session->x11) {
         if(x11open_state->state == libssh2_NB_state_allocated) {
+            if(!x11open_state->packet_size) {
+                _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                               "Invalid packet size received from server"));
+                failure_code = SSH_OPEN_CONNECT_FAILED;
+                goto x11_exit;
+            }
+
             channel = LIBSSH2_CALLOC(session, sizeof(LIBSSH2_CHANNEL));
             if(!channel) {
                 _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
@@ -526,6 +542,13 @@ packet_authagent_open(LIBSSH2_SESSION * session,
 
     if(session->authagent) {
         if(authagent_state->state == libssh2_NB_state_allocated) {
+            if(!authagent_state->packet_size) {
+                _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                               "Invalid packet size received from server"));
+                failure_code = SSH_OPEN_CONNECT_FAILED;
+                goto authagent_exit;
+            }
+
             channel = LIBSSH2_ALLOC(session, sizeof(LIBSSH2_CHANNEL));
             authagent_state->channel = channel;
 
