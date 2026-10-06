@@ -143,7 +143,6 @@ packet_queue_listener(LIBSSH2_SESSION * session, unsigned char *data,
                         listen_state->host_len) == 0)) {
                 /* This is our listener */
                 LIBSSH2_CHANNEL *channel = NULL;
-                listen_state->channel = NULL;
 
                 if(listen_state->state == libssh2_NB_state_allocated) {
                     if(listn->queue_maxsize &&
@@ -379,6 +378,8 @@ packet_x11_open(LIBSSH2_SESSION * session, unsigned char *data,
             }
 
             channel = LIBSSH2_CALLOC(session, sizeof(LIBSSH2_CHANNEL));
+            x11open_state->channel = channel;
+
             if(!channel) {
                 _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
                                "allocate a channel for new connection");
