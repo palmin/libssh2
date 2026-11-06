@@ -4438,7 +4438,8 @@ static int kex_agree_kex_hostkey(LIBSSH2_SESSION * session, unsigned char *kex,
                 /* We've agreed on a key exchange method,
                  * Can we agree on a hostkey that works with this kex?
                  */
-                if(kex_agree_hostkey(session, method->flags, hostkey,
+                if(method->exchange_keys &&
+                   kex_agree_hostkey(session, method->flags, hostkey,
                                      hostkey_len) == 0) {
                     session->kex = method;
                     if(session->burn_optimistic_kexinit && (kex == q)) {
@@ -4887,19 +4888,22 @@ _libssh2_kex_exchange(LIBSSH2_SESSION * session, int reexchange,
         key_state->state = libssh2_NB_state_sent2;
     }
 
-    if(rc == 0 && session->kex && session->kex->exchange_keys) {
-        if(key_state->state == libssh2_NB_state_sent2) {
+    if(rc == 0 && session->kex &&
+       key_state->state == libssh2_NB_state_sent2) {
+        if(session->kex->exchange_keys)
             retcode = session->kex->exchange_keys(session,
                                                   &key_state->key_state_low);
-            if(retcode == LIBSSH2_ERROR_EAGAIN) {
-                session->state &= ~LIBSSH2_STATE_KEX_ACTIVE;
-                return retcode;
-            }
-            else if(retcode) {
-                rc = _libssh2_error(session,
-                                    LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE,
-                                    "Unrecoverable error exchanging keys");
-            }
+        else
+            retcode = LIBSSH2_ERROR_PROTO;  /* No exchange keys present */
+
+        if(retcode == LIBSSH2_ERROR_EAGAIN) {
+            session->state &= ~LIBSSH2_STATE_KEX_ACTIVE;
+            return retcode;
+        }
+        else if(retcode) {
+            rc = _libssh2_error(session,
+                                LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE,
+                                "Unrecoverable error exchanging keys");
         }
     }
 
