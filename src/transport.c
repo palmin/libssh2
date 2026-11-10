@@ -336,6 +336,13 @@ fullpacket(LIBSSH2_SESSION * session, int encrypted /* 1 or 0 */ )
             session->fullpacket_payload_len = data_len;
         }
 
+        /* the payload must at least hold the message type */
+        if(session->fullpacket_payload_len < 1) {
+            LIBSSH2_FREE(session, p->payload);
+            p->payload = NULL;
+            return LIBSSH2_ERROR_PROTO;
+        }
+
         session->fullpacket_packet_type = p->payload[0];
 
         debugdump(session, "libssh2_transport_read() plain",
