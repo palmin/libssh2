@@ -1731,6 +1731,24 @@ kex_session_hybrid_curve_type(const char *name, libssh2_curve_type *out_type)
     return 0;
 }
 
+/* kex_hybrid_secret_to_bin
+ * writes the classical shared secret as exactly len big-endian bytes, the
+ * fixed-length form the hybrid methods hash. _libssh2_bn_to_bin drops leading
+ * zero bytes, which broke about one key exchange in 256.
+ */
+
+static int
+kex_hybrid_secret_to_bin(_libssh2_bn *bn, unsigned char *out, size_t len)
+{
+    size_t bn_len = (size_t)_libssh2_bn_bytes(bn);
+
+    if(bn_len == 0 || bn_len > len)
+        return -1;
+
+    memset(out, 0, len - bn_len);
+    return _libssh2_bn_to_bin(bn, out + (len - bn_len)) ? -1 : 0;
+}
+
 #endif
 
 #if LIBSSH2_ECDSA
@@ -2395,7 +2413,7 @@ mlkem_nistp(LIBSSH2_SESSION *session,
     int ret = 0;
     int rc, ml_kem_size, sha_algo_value;
     libssh2_curve_type type;
-    size_t digest_len, ml_kem_cipher_len, public_pq_key_len;
+    size_t digest_len, ml_kem_cipher_len, public_pq_key_len, ec_secret_len;
     unsigned char *shared_secret = NULL;
 
     if(kex_session_hybrid_curve_type(session->kex->name, &type)) {
@@ -2411,6 +2429,7 @@ mlkem_nistp(LIBSSH2_SESSION *session,
             ml_kem_size = 768;
             public_pq_key_len = LIBSSH2_MLKEM_768_PUBLIC_KEY_LEN;
             sha_algo_value = 256;
+            ec_secret_len = 32; /* P-256 x coordinate */
             break;
         case LIBSSH2_EC_CURVE_NISTP384:
             digest_len = SHA384_DIGEST_LENGTH;
@@ -2418,6 +2437,7 @@ mlkem_nistp(LIBSSH2_SESSION *session,
             ml_kem_size = 1024;
             public_pq_key_len = LIBSSH2_MLKEM_1024_PUBLIC_KEY_LEN;
             sha_algo_value = 384;
+            ec_secret_len = 48; /* P-384 x coordinate */
             break;
         default:
             ret = _libssh2_error(session, -1,
@@ -2496,8 +2516,7 @@ mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
-        shared_secret_len = LIBSSH2_MLKEM_SHARED_SECRET_LEN
-                            + _libssh2_bn_bytes(exchange_state->k);
+        shared_secret_len = LIBSSH2_MLKEM_SHARED_SECRET_LEN + ec_secret_len;
         shared_secret = LIBSSH2_ALLOC(session, shared_secret_len);
         if(!shared_secret) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
@@ -2515,8 +2534,10 @@ mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
-        if(_libssh2_bn_to_bin(exchange_state->k,
-                           shared_secret + LIBSSH2_MLKEM_SHARED_SECRET_LEN)) {
+        if(kex_hybrid_secret_to_bin(exchange_state->k,
+                                    shared_secret +
+                                    LIBSSH2_MLKEM_SHARED_SECRET_LEN,
+                                    ec_secret_len)) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                                      "Can't write shared secret");
             goto clean_exit;
@@ -3191,9 +3212,10 @@ mlkem768x25519_sha256(LIBSSH2_SESSION *session, unsigned char *data,
             goto clean_exit;
         }
 
-        if(_libssh2_bn_to_bin(exchange_state->k,
-                              shared_secret +
-                              LIBSSH2_MLKEM_SHARED_SECRET_LEN)) {
+        if(kex_hybrid_secret_to_bin(exchange_state->k,
+                                    shared_secret +
+                                    LIBSSH2_MLKEM_SHARED_SECRET_LEN,
+                                    LIBSSH2_ED25519_KEY_LEN)) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                                  "Can't write shared secret");
             goto clean_exit;
