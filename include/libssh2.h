@@ -119,7 +119,8 @@ extern "C" {
 # endif /* _WIN32 */
 #endif /* LIBSSH2_API */
 
-#ifdef HAVE_SYS_UIO_H
+/* struct iovec in libssh2_sign_with_keydata() must not depend on the caller's config */
+#if defined(HAVE_SYS_UIO_H) || !defined(_WIN32)
 # include <sys/uio.h>
 #endif
 
