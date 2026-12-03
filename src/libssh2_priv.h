@@ -378,6 +378,8 @@ typedef struct key_exchange_state_low_t
                                               bytes */
     unsigned char *mlkem_public_key; /* ML-KEM public key */
     unsigned char *mlkem_private_key; /* ML-KEM private key */
+    unsigned char *sntrup761_public_key; /* sntrup761 public key */
+    unsigned char *sntrup761_private_key; /* sntrup761 private key */
 } key_exchange_state_low_t;
 
 typedef struct key_exchange_state_t
