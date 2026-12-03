@@ -3398,8 +3398,8 @@ clean_exit:
 
 #if LIBSSH2_SNTRUP761
 
-/* sntrup761x25519-sha512, as in OpenSSH since 8.5 and draft-ietf-sshm-ntruprime-ssh:
- * the client sends its sntrup761 public key followed by its X25519 public key,
+/* sntrup761x25519-sha512 from RFC 9941, which OpenSSH has had since 8.5 and
+ * uses by default since 9.0: the client sends its sntrup761 public key followed by its X25519 public key,
  * the server answers with an sntrup761 ciphertext followed by its X25519 public
  * key, and K is the SHA-512 of the sntrup761 secret followed by the X25519
  * secret at its fixed length, used as a string like the ML-KEM hybrids
@@ -3875,7 +3875,8 @@ kex_method_ssh_sntrup761_x25519_sha512 = {
     kex_method_sntrup761x25519_cleanup,
     LIBSSH2_KEX_METHOD_FLAG_REQ_SIGN_HOSTKEY,
 };
-/* the name OpenSSH 8.5 to 9.8 offer it under */
+/* the name OpenSSH 8.5 to 9.8 use, where 8.5 to 8.9 only offer it when
+   added to KexAlgorithms and 9.0 onwards by default */
 static const LIBSSH2_KEX_METHOD
 kex_method_ssh_sntrup761_x25519_sha512_openssh = {
     "sntrup761x25519-sha512@openssh.com",
