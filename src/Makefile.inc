@@ -27,6 +27,7 @@ CSOURCES =              \
   session.c             \
   sftp.c                \
   sign.c                \
+  sntrup761.c           \
   transport.c           \
   userauth.c            \
   userauth_kbd_packet.c \
@@ -52,6 +53,7 @@ HHEADERS =              \
   poly1305.h            \
   session.h             \
   sftp.h                \
+  sntrup761.h           \
   transport.h           \
   userauth.h            \
   userauth_kbd_packet.h \
