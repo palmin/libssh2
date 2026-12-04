@@ -928,6 +928,21 @@ _libssh2_packet_add(LIBSSH2_SESSION * session, unsigned char *data,
                                    LIBSSH2_TRACE_CONN,
                                    "Received global request type %.*s (wr %X)",
                                    (int)len, data + 5, want_reply));
+
+                    /* keep the host keys OpenSSH announces after
+                       authentication, for libssh2_session_hostkey_offered */
+                    if(len == sizeof("hostkeys-00@openssh.com") - 1 &&
+                       !memcmp(data + 5, "hostkeys-00@openssh.com", len)) {
+                        size_t keys_len = datalen - (6 + len);
+                        unsigned char *keys = keys_len ?
+                            LIBSSH2_ALLOC(session, keys_len) : NULL;
+                        if(session->hostkeys_offered)
+                            LIBSSH2_FREE(session, session->hostkeys_offered);
+                        session->hostkeys_offered = keys;
+                        session->hostkeys_offered_len = keys ? keys_len : 0;
+                        if(keys)
+                            memcpy(keys, data + 6 + len, keys_len);
+                    }
                 }
 
 

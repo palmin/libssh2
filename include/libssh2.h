@@ -692,6 +692,21 @@ LIBSSH2_API const char *libssh2_hostkey_hash(LIBSSH2_SESSION *session,
 LIBSSH2_API const char *libssh2_session_hostkey(LIBSSH2_SESSION *session,
                                                 size_t *len, int *type);
 
+/* host keys the server announced after authentication with OpenSSH's
+   hostkeys-00@openssh.com: 0 with the key blob at index, 1 past the last */
+LIBSSH2_API int libssh2_session_hostkey_offered(LIBSSH2_SESSION *session,
+                                                size_t index,
+                                                const char **key,
+                                                size_t *key_len, int *type);
+
+/* asks the server to prove it holds an announced host key
+   (hostkeys-prove-00@openssh.com) and verifies the proof; 0 when proven.
+   Once per key and connection: OpenSSH disconnects on a second request, so
+   a repeat returns LIBSSH2_ERROR_BAD_USE without sending */
+LIBSSH2_API int libssh2_session_hostkey_prove(LIBSSH2_SESSION *session,
+                                              const char *key,
+                                              size_t key_len);
+
 LIBSSH2_API int libssh2_session_method_pref(LIBSSH2_SESSION *session,
                                             int method_type,
                                             const char *prefs);

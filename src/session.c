@@ -1121,6 +1121,15 @@ session_free(LIBSSH2_SESSION *session)
     if(session->fwdLstn_packet) {
         LIBSSH2_FREE(session, session->fwdLstn_packet);
     }
+    if(session->hostkeys_offered) {
+        LIBSSH2_FREE(session, session->hostkeys_offered);
+    }
+    if(session->hkprove_packet) {
+        LIBSSH2_FREE(session, session->hkprove_packet);
+    }
+    if(session->hostkeys_proven) {
+        LIBSSH2_FREE(session, session->hostkeys_proven);
+    }
     if(session->pkeyInit_data) {
         LIBSSH2_FREE(session, session->pkeyInit_data);
     }
