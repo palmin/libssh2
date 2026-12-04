@@ -2935,6 +2935,49 @@ clean_exit:
 
 #endif
 
+#if LIBSSH2_MLDSA
+int
+_libssh2_mldsa44_verify(const unsigned char *public_key,
+                        const unsigned char *sig, size_t sig_len,
+                        const unsigned char *m, size_t m_len,
+                        const unsigned char *context, size_t context_len)
+{
+    EVP_PKEY *key = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_SIGNATURE *alg = NULL;
+    OSSL_PARAM params[2];
+    int rc = -1;
+
+    if(sig_len != LIBSSH2_MLDSA44_SIG_LEN || context_len > 255)
+        return -1;
+
+    key = EVP_PKEY_new_raw_public_key_ex(NULL, "ML-DSA-44", NULL, public_key,
+                                         LIBSSH2_MLDSA44_PUBLIC_KEY_LEN);
+    if(!key)
+        goto out;
+    ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
+    alg = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+    if(!ctx || !alg)
+        goto out;
+
+    /* pure ML-DSA: OpenSSL encodes 0 || len(ctx) || ctx || m itself */
+    params[0] = OSSL_PARAM_construct_octet_string(
+        OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)LIBSSH2_UNCONST(context),
+        context_len);
+    params[1] = OSSL_PARAM_construct_end();
+    if(EVP_PKEY_verify_message_init(ctx, alg, params) != 1)
+        goto out;
+    if(EVP_PKEY_verify(ctx, sig, sig_len, m, m_len) == 1)
+        rc = 0;
+
+out:
+    EVP_SIGNATURE_free(alg);
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return rc;
+}
+#endif /* LIBSSH2_MLDSA */
+
 #if LIBSSH2_RSA
 int
 _libssh2_rsa_sha2_sign(LIBSSH2_SESSION * session,

@@ -73,6 +73,7 @@
 #define LIBSSH2_DSA 1
 #define LIBSSH2_ED25519 0
 #define LIBSSH2_MLKEM 0
+#define LIBSSH2_MLDSA 0
 
 /*
  * Conditionally enable ECDSA support.

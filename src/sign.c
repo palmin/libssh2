@@ -145,9 +145,12 @@ libssh2_sign_with_keydata(LIBSSH2_SESSION *session,
                        selected_method));
 
 
-    /* Find the appropriate method based on key type */
+    /* Find the appropriate method based on key type; methods that can only
+       verify, such as ssh-mldsa44-ed25519, have no private key support */
     for(rc = 0; hostkey_methods[rc]; rc++) {
-        if(selected_method_len == strlen(hostkey_methods[rc]->name) &&
+        if(hostkey_methods[rc]->initPEMFromMemory &&
+           hostkey_methods[rc]->signv &&
+           selected_method_len == strlen(hostkey_methods[rc]->name) &&
            memcmp(selected_method, hostkey_methods[rc]->name,
                   selected_method_len) == 0) {
             method = hostkey_methods[rc];

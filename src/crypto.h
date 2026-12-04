@@ -91,6 +91,8 @@ void _libssh2_hmac_cleanup(libssh2_hmac_ctx *ctx);
 #define LIBSSH2_MLKEM_1024_PRIVATE_KEY_LEN 3168
 #define LIBSSH2_MLKEM_1024_PUBLIC_KEY_LEN 1568
 #define LIBSSH2_MLKEM_1024_CIPHERTEXT 1568
+#define LIBSSH2_MLDSA44_PUBLIC_KEY_LEN 1312
+#define LIBSSH2_MLDSA44_SIG_LEN 2420
 
 #if LIBSSH2_RSA
 int _libssh2_rsa_new(libssh2_rsa_ctx ** rsa,
@@ -319,6 +321,16 @@ _libssh2_mlkem_get_sk(unsigned char *out_shared_key,
                       uint8_t *server_ciphertext);
 
 #endif /* LIBSSH2_MLKEM */
+
+#if LIBSSH2_MLDSA
+/* pure ML-DSA-44 verification (FIPS 204) with a context string; 0 when the
+   signature is valid */
+int
+_libssh2_mldsa44_verify(const unsigned char *public_key,
+                        const unsigned char *sig, size_t sig_len,
+                        const unsigned char *m, size_t m_len,
+                        const unsigned char *context, size_t context_len);
+#endif /* LIBSSH2_MLDSA */
 
 int _libssh2_cipher_init(_libssh2_cipher_ctx * h,
                          _libssh2_cipher_type(algo),
