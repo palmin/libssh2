@@ -1820,14 +1820,46 @@ hostkey_note_proven(LIBSSH2_SESSION *session, const unsigned char *key,
     return 0;
 }
 
+/* the RSA method a proof signature names. sshd signs an RSA key's proof with
+   the signature type negotiated for the session when that was RSA, and
+   otherwise with its default for RSA keys, so the signature says which */
+static const LIBSSH2_HOSTKEY_METHOD *
+hostkey_rsa_method_for_signature(const unsigned char *sig, size_t sig_len)
+{
+    static const char *const names[] = {
+        "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa", NULL
+    };
+    const char *const *name;
+    uint32_t name_len;
+
+    if(sig_len < 4)
+        return NULL;
+    name_len = _libssh2_ntohu32(sig);
+    if(name_len > sig_len - 4)
+        return NULL;
+
+    for(name = names; *name; name++) {
+        if(strlen(*name) == name_len && !memcmp(*name, sig + 4, name_len)) {
+            const LIBSSH2_HOSTKEY_METHOD **method;
+            for(method = hostkey_methods; *method; method++) {
+                if(!strcmp((*method)->name, *name))
+                    return *method;
+            }
+        }
+    }
+
+    return NULL;
+}
+
 /*
  * hostkey_prove
  *
  * Sends hostkeys-prove-00@openssh.com for one announced key and verifies the
  * server's signature over string "hostkeys-prove-00@openssh.com",
  * string session_id, string key, as OpenSSH's client_global_hostkeys_prove_
- * confirm does. RSA keys are refused, since the server signs them with an
- * rsa-sha2 variant that depends on the negotiated host key algorithm, and
+ * confirm does. An RSA key's proof is verified with the signature type the
+ * signature names (ssh-rsa, rsa-sha2-256 or rsa-sha2-512), which is safe for
+ * SHA-1 too as it signs data bound to this session. DSA keys are refused, and
  * certificates are never announced.
  */
 static int
@@ -1843,7 +1875,6 @@ hostkey_prove(LIBSSH2_SESSION *session, const unsigned char *key,
 
     method = hostkey_method_for_blob(key, key_len);
     if(!method || !method->init || !method->sig_verify ||
-       !strncmp(method->name, "ssh-rsa", 7) ||
        !strncmp(method->name, "ssh-dss", 7) ||
        strstr(method->name, "-cert-")) {
         return _libssh2_error(session, LIBSSH2_ERROR_METHOD_NOT_SUPPORTED,
@@ -1959,6 +1990,21 @@ hostkey_prove(LIBSSH2_SESSION *session, const unsigned char *key,
         _libssh2_store_str(&s, (const char *)session->session_id,
                            session->session_id_len);
         _libssh2_store_str(&s, (const char *)key, key_len);
+
+        /* an RSA key is verified with the signature type its proof names */
+        if(!strcmp(method->name, "ssh-rsa")) {
+            method = hostkey_rsa_method_for_signature(sig, sig_len);
+            if(!method) {
+                LIBSSH2_FREE(session, signed_data);
+                LIBSSH2_FREE(session, data);
+                return _libssh2_error(session, LIBSSH2_ERROR_HOSTKEY_SIGN,
+                                      "Host key proof has an unknown "
+                                      "RSA signature type");
+            }
+            _libssh2_debug((session, LIBSSH2_TRACE_KEX,
+                           "RSA host key proof signed with %s",
+                           method->name));
+        }
 
         verified = method->init(session, key, key_len, &abstract) == 0 &&
                    method->sig_verify(session, sig, sig_len, signed_data,
