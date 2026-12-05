@@ -402,6 +402,15 @@ libssh2_curve_type;
 #define _libssh2_ed25519_free(ctx) EVP_PKEY_free(ctx)
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+/* the private ssh-mldsa44-ed25519 key: both halves built from the seeds in
+   an OpenSSH key file */
+typedef struct {
+    EVP_PKEY *mldsa;
+    EVP_PKEY *ed25519;
+} libssh2_mldsa44_ed25519_ctx;
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 #define _libssh2_cipher_type(name) const EVP_CIPHER *(*name)(void)
 #ifdef HAVE_OPAQUE_STRUCTS
 #define _libssh2_cipher_ctx EVP_CIPHER_CTX *

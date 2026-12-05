@@ -707,6 +707,14 @@ LIBSSH2_API int libssh2_session_hostkey_prove(LIBSSH2_SESSION *session,
                                               const char *key,
                                               size_t key_len);
 
+/* the signature algorithms the server accepts for public key
+   authentication, comma separated, from its server-sig-algs extension
+   (RFC 8308), which OpenSSH sends since 7.2 and which names
+   ssh-mldsa44-ed25519 from 10.6; NULL when the server sent none. Known
+   once libssh2_session_handshake has returned */
+LIBSSH2_API const char *
+libssh2_session_server_sign_algorithms(LIBSSH2_SESSION *session);
+
 LIBSSH2_API int libssh2_session_method_pref(LIBSSH2_SESSION *session,
                                             int method_type,
                                             const char *prefs);

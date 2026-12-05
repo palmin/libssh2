@@ -1308,6 +1308,13 @@ size_t plain_method(char *method, size_t method_len)
         return 11;
     }
 
+    /* OpenSSH names it without -v01@openssh.com */
+    if(!strncmp("ssh-mldsa44-ed25519-cert",
+                method,
+                method_len)) {
+        return 19;
+    }
+
     if(!strncmp("sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
                 method,
                 method_len)) {

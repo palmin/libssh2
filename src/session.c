@@ -1979,3 +1979,16 @@ libssh2_session_banner_get(LIBSSH2_SESSION *session)
 
     return (const char *) session->remote.banner;
 }
+
+/* libssh2_session_server_sign_algorithms
+ *
+ * The server-sig-algs extension the server sent, or NULL
+ */
+LIBSSH2_API const char *
+libssh2_session_server_sign_algorithms(LIBSSH2_SESSION *session)
+{
+    if(!session)
+        return NULL;
+
+    return session->server_sign_algorithms;
+}

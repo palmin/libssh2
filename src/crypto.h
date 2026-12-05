@@ -332,6 +332,36 @@ _libssh2_mldsa44_verify(const unsigned char *public_key,
                         const unsigned char *context, size_t context_len);
 #endif /* LIBSSH2_MLDSA */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+#define LIBSSH2_MLDSA44_SEED_LEN 32
+
+/* read an ssh-mldsa44-ed25519 private key from an OpenSSH key file, whose
+   private key is the ML-DSA-44 seed followed by the Ed25519 seed */
+int
+_libssh2_mldsa44_ed25519_new_private(libssh2_mldsa44_ed25519_ctx **ctx,
+                                     LIBSSH2_SESSION *session,
+                                     const char *filename,
+                                     const uint8_t *passphrase);
+int
+_libssh2_mldsa44_ed25519_new_private_frommemory(
+    libssh2_mldsa44_ed25519_ctx **ctx, LIBSSH2_SESSION *session,
+    const char *filedata, size_t filedata_len,
+    const unsigned char *passphrase);
+
+/* sign m with both halves into sig, LIBSSH2_MLDSA44_SIG_LEN bytes of pure
+   ML-DSA-44 with the context string followed by LIBSSH2_ED25519_SIG_LEN
+   bytes of Ed25519; 0 on success */
+int
+_libssh2_mldsa44_ed25519_sign(libssh2_mldsa44_ed25519_ctx *ctx,
+                              const unsigned char *m, size_t m_len,
+                              const unsigned char *context,
+                              size_t context_len, unsigned char *sig);
+
+void
+_libssh2_mldsa44_ed25519_free(LIBSSH2_SESSION *session,
+                              libssh2_mldsa44_ed25519_ctx *ctx);
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 int _libssh2_cipher_init(_libssh2_cipher_ctx * h,
                          _libssh2_cipher_type(algo),
                          unsigned char *iv,
