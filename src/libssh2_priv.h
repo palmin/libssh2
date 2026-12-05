@@ -834,6 +834,12 @@ struct _LIBSSH2_SESSION
     char *userauth_banner;
     packet_requirev_state_t userauth_list_packet_requirev_state;
 
+    /* from the SSH_MSG_USERAUTH_FAILURE that answered the last userauth
+       request (RFC 4252 5.1): the methods that can continue and whether the
+       request succeeded partly; NULL when another reply answered it */
+    char *userauth_failure_methods;
+    int userauth_failure_partial;
+
     /* State variables used in libssh2_userauth_password_ex() */
     libssh2_nonblocking_states userauth_pswd_state;
     unsigned char *userauth_pswd_data;

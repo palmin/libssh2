@@ -741,6 +741,17 @@ LIBSSH2_API int libssh2_userauth_banner(LIBSSH2_SESSION *session,
                                         char **banner);
 LIBSSH2_API int libssh2_userauth_authenticated(LIBSSH2_SESSION *session);
 
+/* the methods that can continue, comma separated, from the
+   SSH_MSG_USERAUTH_FAILURE that answered the last userauth request, and in
+   partial_success whether that request succeeded but more is needed, as
+   when a key is accepted under AuthenticationMethods publickey,password
+   (RFC 4252 5.1); NULL when the last request was answered otherwise, failed
+   without a reply or none was made. Saves asking with libssh2_userauth_list,
+   whose "none" requests OpenSSH counts against MaxAuthTries */
+LIBSSH2_API const char *
+libssh2_userauth_failure_methods(LIBSSH2_SESSION *session,
+                                 int *partial_success);
+
 LIBSSH2_API int
 libssh2_userauth_password_ex(LIBSSH2_SESSION *session,
                              const char *username,

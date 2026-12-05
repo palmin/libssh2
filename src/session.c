@@ -1076,6 +1076,9 @@ session_free(LIBSSH2_SESSION *session)
     if(session->userauth_banner) {
         LIBSSH2_FREE(session, session->userauth_banner);
     }
+    if(session->userauth_failure_methods) {
+        LIBSSH2_FREE(session, session->userauth_failure_methods);
+    }
     if(session->userauth_pswd_data) {
         LIBSSH2_FREE(session, session->userauth_pswd_data);
     }
