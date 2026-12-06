@@ -45,6 +45,8 @@ DOCKER_TESTS_STATIC = \
 
 STANDALONE_TESTS_STATIC = \
   test_hostkeys_offered \
+  test_kex_hybrid_secret \
+  test_mldsa_hostkey \
   test_simple
 
 # Copy of the above for Makefile.am.
@@ -53,6 +55,8 @@ test_auth_keyboard_info_request_LDFLAGS = -static
 test_hostkey_LDFLAGS = -static
 test_hostkeys_offered_LDFLAGS = -static
 test_kex_hybrid_failure_LDFLAGS = -static
+test_kex_hybrid_secret_LDFLAGS = -static
+test_mldsa_hostkey_LDFLAGS = -static
 test_simple_LDFLAGS = -static
 
 librunner_la_SOURCES = \
@@ -90,6 +94,17 @@ EXTRA_DIST = \
   key_rsa_sha2_256_signed-cert.pub \
   key_rsa_sha2_256_signed.pub \
   mansyntax.sh \
+  mldsa44_ed25519/msg1 \
+  mldsa44_ed25519/msg2 \
+  mldsa44_ed25519/msg3 \
+  mldsa44_ed25519/msg4 \
+  mldsa44_ed25519/msg5 \
+  mldsa44_ed25519/pub.bin \
+  mldsa44_ed25519/sig1.bin \
+  mldsa44_ed25519/sig2.bin \
+  mldsa44_ed25519/sig3.bin \
+  mldsa44_ed25519/sig4.bin \
+  mldsa44_ed25519/sig5.bin \
   openssh_server/Dockerfile \
   openssh_server/authorized_keys \
   openssh_server/ca_ecdsa \

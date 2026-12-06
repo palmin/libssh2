@@ -1253,6 +1253,11 @@ unsigned char *_libssh2_kex_agree_instr(unsigned char *haystack,
                                         const unsigned char *needle,
                                         size_t needle_len);
 
+/* the classical shared secret of a hybrid key exchange as exactly len
+   big-endian bytes, leading zero bytes included; -1 when it does not fit */
+int _libssh2_kex_hybrid_secret_to_bin(_libssh2_bn *bn, unsigned char *out,
+                                      size_t len);
+
 /* Let crypt.c/hostkey.c expose their method structs */
 const LIBSSH2_CRYPT_METHOD **libssh2_crypt_methods(void);
 const LIBSSH2_HOSTKEY_METHOD **libssh2_hostkey_methods(void);
