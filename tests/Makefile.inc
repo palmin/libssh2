@@ -43,12 +43,14 @@ DOCKER_TESTS_STATIC = \
   test_hostkey
 
 STANDALONE_TESTS_STATIC = \
+  test_hostkeys_offered \
   test_simple
 
 # Copy of the above for Makefile.am.
 # Is there a way to reuse the lists above?
 test_auth_keyboard_info_request_LDFLAGS = -static
 test_hostkey_LDFLAGS = -static
+test_hostkeys_offered_LDFLAGS = -static
 test_simple_LDFLAGS = -static
 
 librunner_la_SOURCES = \

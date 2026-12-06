@@ -1130,6 +1130,9 @@ session_free(LIBSSH2_SESSION *session)
     if(session->hkprove_packet) {
         LIBSSH2_FREE(session, session->hkprove_packet);
     }
+    if(session->hkprove_key) {
+        LIBSSH2_FREE(session, session->hkprove_key);
+    }
     if(session->hostkeys_proven) {
         LIBSSH2_FREE(session, session->hostkeys_proven);
     }

@@ -693,7 +693,9 @@ LIBSSH2_API const char *libssh2_session_hostkey(LIBSSH2_SESSION *session,
                                                 size_t *len, int *type);
 
 /* host keys the server announced after authentication with OpenSSH's
-   hostkeys-00@openssh.com: 0 with the key blob at index, 1 past the last */
+   hostkeys-00@openssh.com: 0 with the key blob at index, 1 past the last.
+   The blob stays valid until the session is freed, as only the first
+   announcement is kept */
 LIBSSH2_API int libssh2_session_hostkey_offered(LIBSSH2_SESSION *session,
                                                 size_t index,
                                                 const char **key,

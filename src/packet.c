@@ -930,18 +930,30 @@ _libssh2_packet_add(LIBSSH2_SESSION * session, unsigned char *data,
                                    (int)len, data + 5, want_reply));
 
                     /* keep the host keys OpenSSH announces after
-                       authentication, for libssh2_session_hostkey_offered */
+                       authentication, for libssh2_session_hostkey_offered.
+                       Only the first announcement counts, so the blobs it
+                       hands out stay valid for the session, as documented;
+                       sshd sends one and OpenSSH's client ends the connection
+                       on a second */
                     if(len == sizeof("hostkeys-00@openssh.com") - 1 &&
                        !memcmp(data + 5, "hostkeys-00@openssh.com", len)) {
                         size_t keys_len = datalen - (6 + len);
-                        unsigned char *keys = keys_len ?
-                            LIBSSH2_ALLOC(session, keys_len) : NULL;
-                        if(session->hostkeys_offered)
-                            LIBSSH2_FREE(session, session->hostkeys_offered);
-                        session->hostkeys_offered = keys;
-                        session->hostkeys_offered_len = keys ? keys_len : 0;
-                        if(keys)
-                            memcpy(keys, data + 6 + len, keys_len);
+                        if(session->hostkeys_announced) {
+                            _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                                           "Ignoring repeated host key "
+                                           "announcement"));
+                        }
+                        else {
+                            session->hostkeys_announced = 1;
+                            session->hostkeys_offered = keys_len ?
+                                LIBSSH2_ALLOC(session, keys_len) : NULL;
+                            session->hostkeys_offered_len = 0;
+                            if(session->hostkeys_offered) {
+                                memcpy(session->hostkeys_offered,
+                                       data + 6 + len, keys_len);
+                                session->hostkeys_offered_len = keys_len;
+                            }
+                        }
                     }
                 }
 
