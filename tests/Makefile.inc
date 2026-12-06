@@ -40,7 +40,8 @@ SSHD_TESTS = \
 # to be statically linked against libssh2
 DOCKER_TESTS_STATIC = \
   test_auth_keyboard_info_request \
-  test_hostkey
+  test_hostkey \
+  test_kex_hybrid_failure
 
 STANDALONE_TESTS_STATIC = \
   test_hostkeys_offered \
@@ -51,6 +52,7 @@ STANDALONE_TESTS_STATIC = \
 test_auth_keyboard_info_request_LDFLAGS = -static
 test_hostkey_LDFLAGS = -static
 test_hostkeys_offered_LDFLAGS = -static
+test_kex_hybrid_failure_LDFLAGS = -static
 test_simple_LDFLAGS = -static
 
 librunner_la_SOURCES = \

@@ -1760,6 +1760,41 @@ kex_hybrid_secret_to_bin(_libssh2_bn *bn, unsigned char *out, size_t len)
 
 #endif
 
+#if (LIBSSH2_ECDSA || LIBSSH2_ED25519) && LIBSSH2_MLKEM
+
+/* kex_mlkem_hash_secret
+ * K of the ML-KEM hybrids, the SHA-256 or SHA-384 of the shared secrets, in
+ * out; 0 when hashing failed, which has to fail the key exchange
+ */
+
+static int
+kex_mlkem_hash_secret(int sha_algo_value, const unsigned char *secret,
+                      size_t secret_len, unsigned char *out)
+{
+    int hashed = 0;
+
+    if(sha_algo_value == 256) {
+        libssh2_sha256_ctx ctx;
+        if(libssh2_sha256_init(&ctx)) {
+            hashed = libssh2_sha256_update(ctx, secret, secret_len);
+            /* final also releases the context, so it runs after a failed
+               update too */
+            hashed = libssh2_sha256_final(ctx, out) && hashed;
+        }
+    }
+    else if(sha_algo_value == 384) {
+        libssh2_sha384_ctx ctx;
+        if(libssh2_sha384_init(&ctx)) {
+            hashed = libssh2_sha384_update(ctx, secret, secret_len);
+            hashed = libssh2_sha384_final(ctx, out) && hashed;
+        }
+    }
+
+    return hashed;
+}
+
+#endif
+
 #if LIBSSH2_ECDSA
 
 /* LIBSSH2_KEX_METHOD_EC_SHA_HASH_CREATE_VERIFY
@@ -1981,8 +2016,10 @@ do {                                                                         \
                                              exchange_state->k_value,        \
                                              exchange_state->k_value_len);   \
                                                                              \
-    if(!hok ||                                                               \
-       !libssh2_sha##digest_type##_final(ctx, exchange_state->h_sig_comp)) { \
+    /* final also releases the context, so it runs after a failed update */  \
+    hok = libssh2_sha##digest_type##_final(ctx, exchange_state->h_sig_comp)  \
+          && hok;                                                            \
+    if(!hok) {                                                               \
         rc = -1;                                                             \
         break;                                                               \
     }                                                                        \
@@ -2362,6 +2399,8 @@ mlkem_nistp_exchange_state_cleanup(LIBSSH2_SESSION * session,
     exchange_state->k = NULL;
 
     if(exchange_state->k_value) {
+        _libssh2_explicit_zero(exchange_state->k_value,
+                               exchange_state->k_value_len);
         LIBSSH2_FREE(session, exchange_state->k_value);
         exchange_state->k_value = NULL;
     }
@@ -2424,6 +2463,7 @@ mlkem_nistp(LIBSSH2_SESSION *session,
     libssh2_curve_type type;
     size_t digest_len, ml_kem_cipher_len, public_pq_key_len, ec_secret_len;
     unsigned char *shared_secret = NULL;
+    size_t shared_secret_len = 0;
 
     if(kex_session_hybrid_curve_type(session->kex->name, &type)) {
         ret = _libssh2_error(session, -1,
@@ -2466,9 +2506,9 @@ mlkem_nistp(LIBSSH2_SESSION *session,
     if(exchange_state->state == libssh2_NB_state_created) {
         /* parse INIT reply data */
         unsigned char *server_public_key;
-        size_t shared_secret_len;
         size_t server_public_key_len;
         struct string_buf buf;
+        int hashed;
 
         if(!data) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
@@ -2552,48 +2592,30 @@ mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
+        /* K is the hash of the shared secrets, which are wiped once hashed;
+           a failure ends the key exchange, which went on without keys
+           when it was only recorded in rc */
+        hashed = kex_mlkem_hash_secret(sha_algo_value, shared_secret,
+                                       shared_secret_len,
+                                       exchange_state->k_value + 4);
+        _libssh2_explicit_zero(shared_secret, shared_secret_len);
+        LIBSSH2_FREE(session, shared_secret);
+        shared_secret = NULL;
+        if(!hashed) {
+            ret = _libssh2_error(session, LIBSSH2_ERROR_KEX_FAILURE,
+                                 "Unable to hash the mlkemnistp shared "
+                                 "secret");
+            goto clean_exit;
+        }
+
         /*/ verify hash */
         switch(type) {
-            case LIBSSH2_EC_CURVE_NISTP256: {
-                libssh2_sha256_ctx k_ctx;
-                if(!libssh2_sha256_init(&k_ctx)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
-
-                if(!libssh2_sha256_update(k_ctx, shared_secret,
-                                          shared_secret_len)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
-
-                if(!libssh2_sha256_final(k_ctx, exchange_state->k_value + 4)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
+            case LIBSSH2_EC_CURVE_NISTP256:
                 LIBSSH2_KEX_METHOD_HYBRID_SHA_HASH_CREATE_VERIFY(256);
                 break;
-            }
-            case LIBSSH2_EC_CURVE_NISTP384: {
-                libssh2_sha384_ctx k_ctx;
-                if(!libssh2_sha384_init(&k_ctx)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
-
-                if(!libssh2_sha384_update(k_ctx, shared_secret,
-                                          shared_secret_len)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
-
-                if(!libssh2_sha384_final(k_ctx, exchange_state->k_value + 4)) {
-                    rc = -1;
-                    goto clean_exit;
-                }
+            case LIBSSH2_EC_CURVE_NISTP384:
                 LIBSSH2_KEX_METHOD_HYBRID_SHA_HASH_CREATE_VERIFY(384);
                 break;
-            }
             default:
                 ret = _libssh2_error(session, -1,
                                      "Unexpected KEX hybrid nistp curve type");
@@ -2637,6 +2659,7 @@ clean_exit:
     mlkem_nistp_exchange_state_cleanup(session, exchange_state);
 
     if(shared_secret) {
+        _libssh2_explicit_zero(shared_secret, shared_secret_len);
         LIBSSH2_FREE(session, shared_secret);
     }
 
@@ -3078,6 +3101,8 @@ mlkem768x25519_exchange_state_cleanup(LIBSSH2_SESSION * session,
     exchange_state->k = NULL;
 
     if(exchange_state->k_value) {
+        _libssh2_explicit_zero(exchange_state->k_value,
+                               exchange_state->k_value_len);
         LIBSSH2_FREE(session, exchange_state->k_value);
         exchange_state->k_value = NULL;
     }
@@ -3142,6 +3167,9 @@ mlkem768x25519_sha256(LIBSSH2_SESSION *session, unsigned char *data,
 {
     int ret = 0;
     int rc;
+    /* wiped once hashed and on every exit */
+    unsigned char shared_secret[LIBSSH2_MLKEM_SHARED_SECRET_LEN +
+                                LIBSSH2_ED25519_KEY_LEN];
 
     if(exchange_state->state == libssh2_NB_state_idle) {
         /* Setup initial values */
@@ -3155,11 +3183,9 @@ mlkem768x25519_sha256(LIBSSH2_SESSION *session, unsigned char *data,
         unsigned char *server_public_key;
         size_t public_t_key_len = LIBSSH2_ED25519_KEY_LEN;
         size_t public_pq_key_len = LIBSSH2_MLKEM_768_PUBLIC_KEY_LEN;
-        unsigned char shared_secret[LIBSSH2_MLKEM_SHARED_SECRET_LEN +
-                                    LIBSSH2_ED25519_KEY_LEN];
         size_t server_public_key_len;
         struct string_buf buf;
-        libssh2_sha256_ctx k_ctx;
+        int hashed;
 
         ret = process_host_key(session, &buf, exchange_state, data, data_len);
         if(ret) {
@@ -3230,20 +3256,17 @@ mlkem768x25519_sha256(LIBSSH2_SESSION *session, unsigned char *data,
             goto clean_exit;
         }
 
-        if(!libssh2_sha256_init(&k_ctx)) {
-            rc = -1;
-            goto clean_exit;
-        }
-
-        if(!libssh2_sha256_update(k_ctx, shared_secret,
-                                  LIBSSH2_MLKEM_SHARED_SECRET_LEN +
-                                  LIBSSH2_ED25519_KEY_LEN)) {
-            rc = -1;
-            goto clean_exit;
-        }
-
-        if(!libssh2_sha256_final(k_ctx, exchange_state->k_value + 4)) {
-            rc = -1;
+        /* K is the hash of the shared secrets; a failure ends the key
+           exchange, which went on without keys when it was only recorded
+           in rc */
+        hashed = kex_mlkem_hash_secret(256, shared_secret,
+                                       sizeof(shared_secret),
+                                       exchange_state->k_value + 4);
+        _libssh2_explicit_zero(shared_secret, sizeof(shared_secret));
+        if(!hashed) {
+            ret = _libssh2_error(session, LIBSSH2_ERROR_KEX_FAILURE,
+                                 "Unable to hash the mlkem768x25519 shared "
+                                 "secret");
             goto clean_exit;
         }
 
@@ -3285,6 +3308,7 @@ mlkem768x25519_sha256(LIBSSH2_SESSION *session, unsigned char *data,
 
 clean_exit:
     mlkem768x25519_exchange_state_cleanup(session, exchange_state);
+    _libssh2_explicit_zero(shared_secret, sizeof(shared_secret));
 
     return ret;
 }
@@ -3540,9 +3564,11 @@ sntrup761x25519_sha512(LIBSSH2_SESSION *session, unsigned char *data,
         _libssh2_htonu32(exchange_state->k_value, SHA512_DIGEST_LENGTH);
 
         /* the sntrup761 shared secret; a bad ciphertext gives a secret the
-           server does not have, which fails the signature check below */
-        if(crypto_kem_sntrup761_dec(shared_secret, server_public_key,
-                                    private_pq_key)) {
+           server does not have, which fails the signature check below, and
+           a failed SHA-512 a secret nobody can rely on */
+        rc = crypto_kem_sntrup761_dec(shared_secret, server_public_key,
+                                      private_pq_key);
+        if(_libssh2_sntrup761_failed() || rc) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_KEX_FAILURE,
                                  "Unable to create sntrup761 shared secret");
             goto clean_exit;
@@ -3667,8 +3693,10 @@ kex_method_sntrup761x25519_key_exchange
             goto clean_exit;
         }
 
-        if(crypto_kem_sntrup761_keypair(key_state->sntrup761_public_key,
-                                        key_state->sntrup761_private_key)) {
+        /* a key made while randomness failed would be guessable */
+        rc = crypto_kem_sntrup761_keypair(key_state->sntrup761_public_key,
+                                          key_state->sntrup761_private_key);
+        if(_libssh2_sntrup761_failed() || rc) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_KEX_FAILURE,
                                  "Unable to create sntrup761 private key");
             goto clean_exit;

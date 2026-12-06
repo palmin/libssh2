@@ -50,6 +50,12 @@ int crypto_kem_sntrup761_enc(unsigned char *cstr, unsigned char *k,
 int crypto_kem_sntrup761_dec(unsigned char *k, const unsigned char *cstr,
                              const unsigned char *sk);
 
+/* whether randomness or SHA-512 failed in the calls above on this thread
+   since the last check, which forgets it. The code cannot return a failure
+   itself, so a caller checks after each call and fails the key exchange, as
+   a key made without randomness would be guessable */
+int _libssh2_sntrup761_failed(void);
+
 #ifdef LIBSSH2_SNTRUP761_SOURCE
 
 extern volatile crypto_int16 crypto_int16_optblocker;
@@ -60,14 +66,31 @@ volatile crypto_int16 crypto_int16_optblocker = 0;
 volatile crypto_int32 crypto_int32_optblocker = 0;
 volatile crypto_int64 crypto_int64_optblocker = 0;
 
-/* OpenSSH takes these from arc4random, which cannot fail. A key made without
-   randomness would be guessable, so a failing random source stops here rather
-   than going on with whatever is in the buffer */
+#ifdef _MSC_VER
+#define SNTRUP761_THREAD_LOCAL __declspec(thread)
+#else
+#define SNTRUP761_THREAD_LOCAL __thread
+#endif
+
+static SNTRUP761_THREAD_LOCAL int sntrup761_failure;
+
+int _libssh2_sntrup761_failed(void)
+{
+    int failed = sntrup761_failure;
+    sntrup761_failure = 0;
+    return failed;
+}
+
+/* OpenSSH takes these from arc4random, which cannot fail. A failing random
+   source is recorded, and the buffer zeroed rather than left as it was, for
+   _libssh2_sntrup761_failed */
 static void
 sntrup761_randombytes(void *buf, size_t len)
 {
-    if(_libssh2_random((unsigned char *)buf, len))
-        abort();
+    if(_libssh2_random((unsigned char *)buf, len)) {
+        memset(buf, 0, len);
+        sntrup761_failure = 1;
+    }
 }
 
 #define randombytes(buf, len) sntrup761_randombytes((buf), (len))
@@ -79,15 +102,17 @@ crypto_hash_sha512(unsigned char *out, const unsigned char *in,
                    unsigned long long inlen)
 {
     libssh2_sha512_ctx ctx;
-    int ok;
+    int ok = libssh2_sha512_init(&ctx);
 
-    if(!libssh2_sha512_init(&ctx))
-        abort();
-    ok = libssh2_sha512_update(ctx, in, (size_t)inlen);
-    /* final also releases the context */
-    ok = libssh2_sha512_final(ctx, out) && ok;
-    if(!ok)
-        abort();
+    if(ok) {
+        ok = libssh2_sha512_update(ctx, in, (size_t)inlen);
+        /* final also releases the context */
+        ok = libssh2_sha512_final(ctx, out) && ok;
+    }
+    if(!ok) {
+        memset(out, 0, crypto_hash_sha512_BYTES);
+        sntrup761_failure = 1;
+    }
     return 0;
 }
 
