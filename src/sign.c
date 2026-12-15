@@ -284,3 +284,96 @@ libssh2_sign_with_keydata(LIBSSH2_SESSION *session,
     return 0;
 }
 
+/*
+ * libssh2_verify_with_publickey
+ *
+ * Verifies a signature blob like libssh2_sign_with_keydata returns, string
+ * algorithm and string signature, made over data with the key in a public key
+ * blob, using the checks for a server's host key signature. The algorithm must
+ * fit the key: the key type itself, or rsa-sha2-256 or rsa-sha2-512 for
+ * ssh-rsa keys.
+ *
+ * Returns 0 when the signature verifies and a negative number otherwise.
+ */
+LIBSSH2_API int
+libssh2_verify_with_publickey(LIBSSH2_SESSION *session,
+                              const unsigned char *pubkey,
+                              size_t pubkey_len,
+                              const unsigned char *signature,
+                              size_t signature_len,
+                              const unsigned char *data,
+                              size_t data_len)
+{
+    const LIBSSH2_HOSTKEY_METHOD **hostkey_methods = libssh2_hostkey_methods();
+    const LIBSSH2_HOSTKEY_METHOD *method = NULL;
+    struct string_buf buf;
+    unsigned char *keytype;
+    unsigned char *algorithm;
+    unsigned char *raw_sig;
+    size_t keytype_len;
+    size_t algorithm_len;
+    size_t raw_sig_len;
+    void *abstract = NULL;
+    int i;
+    int rc;
+
+    if(!session)
+        return LIBSSH2_ERROR_BAD_USE;
+    if(!pubkey || !signature || !data)
+        return _libssh2_error(session, LIBSSH2_ERROR_BAD_USE,
+                              "Invalid parameters for verifying a signature");
+
+    buf.data = (unsigned char *)LIBSSH2_UNCONST(pubkey);
+    buf.dataptr = buf.data;
+    buf.len = pubkey_len;
+    if(_libssh2_get_string(&buf, &keytype, &keytype_len))
+        return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                              "Unable to read the public key type");
+
+    /* the signature blob holds the algorithm and the signature and nothing
+       else, as the host key methods skip the name without looking at it */
+    buf.data = (unsigned char *)LIBSSH2_UNCONST(signature);
+    buf.dataptr = buf.data;
+    buf.len = signature_len;
+    if(_libssh2_get_string(&buf, &algorithm, &algorithm_len) ||
+       _libssh2_get_string(&buf, &raw_sig, &raw_sig_len) ||
+       !_libssh2_eob(&buf))
+        return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                              "Unable to read the signature");
+
+    if(!(algorithm_len == keytype_len &&
+         !memcmp(algorithm, keytype, keytype_len)) &&
+       !(keytype_len == 7 && !memcmp(keytype, "ssh-rsa", 7) &&
+         algorithm_len == 12 &&
+         (!memcmp(algorithm, "rsa-sha2-256", 12) ||
+          !memcmp(algorithm, "rsa-sha2-512", 12))))
+        return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                              "The signature algorithm does not fit the key");
+
+    for(i = 0; hostkey_methods[i]; i++) {
+        if(hostkey_methods[i]->init && hostkey_methods[i]->sig_verify &&
+           algorithm_len == strlen(hostkey_methods[i]->name) &&
+           !memcmp(algorithm, hostkey_methods[i]->name, algorithm_len)) {
+            method = hostkey_methods[i];
+            break;
+        }
+    }
+    if(!method)
+        return _libssh2_error(session, LIBSSH2_ERROR_METHOD_NONE,
+                              "No method verifies this signature algorithm");
+
+    if(method->init(session, pubkey, pubkey_len, &abstract))
+        return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                              "Unable to read the public key");
+
+    rc = method->sig_verify(session, signature, signature_len,
+                            data, data_len, &abstract);
+    if(method->dtor)
+        method->dtor(session, &abstract);
+
+    if(rc)
+        return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                              "The signature does not verify");
+    return 0;
+}
+

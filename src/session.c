@@ -1969,6 +1969,18 @@ libssh2_session_block_directions(LIBSSH2_SESSION *session)
     return session->socket_block_directions;
 }
 
+/* libssh2_session_id
+ * The session identifier, the exchange hash of the first key exchange, which
+ * a publickey userauth signature covers; NULL before the first key exchange
+ */
+LIBSSH2_API const unsigned char *
+libssh2_session_id(LIBSSH2_SESSION *session, size_t *len)
+{
+    if(len)
+        *len = (session && session->session_id) ? session->session_id_len : 0;
+    return session ? session->session_id : NULL;
+}
+
 /* libssh2_session_banner_get
  * Get the remote banner (server ID string)
  */

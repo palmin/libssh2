@@ -692,6 +692,12 @@ LIBSSH2_API const char *libssh2_hostkey_hash(LIBSSH2_SESSION *session,
 LIBSSH2_API const char *libssh2_session_hostkey(LIBSSH2_SESSION *session,
                                                 size_t *len, int *type);
 
+/* the session identifier, the exchange hash of the first key exchange, which
+   a publickey userauth signature covers; NULL before the first key exchange.
+   It stays valid until the session is freed */
+LIBSSH2_API const unsigned char *libssh2_session_id(LIBSSH2_SESSION *session,
+                                                    size_t *len);
+
 /* host keys the server announced after authentication with OpenSSH's
    hostkeys-00@openssh.com: 0 with the key blob at index, 1 past the last.
    The blob stays valid until the session is freed, as only the first
@@ -1167,6 +1173,22 @@ libssh2_sign_with_keydata(LIBSSH2_SESSION *session,
                           unsigned char **signature,
                           size_t *signature_len,
                           unsigned int flags);
+
+/*
+ * Verifies a signature blob in the format above, made over data with the key
+ * in an SSH public key blob, using the checks for a server's host key
+ * signature. The algorithm must fit the key: the key type itself, or
+ * rsa-sha2-256 or rsa-sha2-512 for ssh-rsa keys. Returns 0 when the signature
+ * verifies and a negative error code otherwise.
+ */
+LIBSSH2_API int
+libssh2_verify_with_publickey(LIBSSH2_SESSION *session,
+                              const unsigned char *pubkey,
+                              size_t pubkey_len,
+                              const unsigned char *signature,
+                              size_t signature_len,
+                              const unsigned char *data,
+                              size_t data_len);
 
 #define HAVE_LIBSSH2_KNOWNHOST_API 0x010101 /* since 1.1.1 */
 #define HAVE_LIBSSH2_VERSION_API   0x010100 /* libssh2_version since 1.1 */
