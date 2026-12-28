@@ -1403,6 +1403,15 @@ size_t plain_method(char *method, size_t method_len)
         return strlen(new_method);
     }
 
+    /* P-384 security keys, which OpenSSH takes from 10.7 */
+    if(!strncmp("sk-ecdsa-sha2-nistp384-cert-v01@openssh.com",
+                method,
+                method_len)) {
+        const char *new_method = "sk-ecdsa-sha2-nistp384@openssh.com";
+        memcpy(method, new_method, strlen(new_method));
+        return strlen(new_method);
+    }
+
     if(!strncmp("sk-ssh-ed25519-cert-v01@openssh.com",
                 method,
                 method_len)) {
@@ -1918,6 +1927,9 @@ retry_auth:
 
         if(strncmp((const char *)session->userauth_pblc_method,
                    "sk-ecdsa-sha2-nistp256@openssh.com",
+                   session->userauth_pblc_method_len) == 0 ||
+           strncmp((const char *)session->userauth_pblc_method,
+                   "sk-ecdsa-sha2-nistp384@openssh.com",
                    session->userauth_pblc_method_len) == 0 ||
            strncmp((const char *)session->userauth_pblc_method,
                    "sk-ssh-ed25519@openssh.com",
