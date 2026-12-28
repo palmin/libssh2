@@ -246,6 +246,13 @@ fullpacket(LIBSSH2_SESSION * session, int encrypted /* 1 or 0 */ )
                 unsigned char *decrypt_buffer;
                 int blocksize = session->remote.crypt->blocksize;
 
+                if(p->total_num < mac_len + 4 + (size_t)blocksize) {
+                    LIBSSH2_FREE(session, p->payload);
+                    p->payload = NULL;
+                    return LIBSSH2_ERROR_DECRYPT;
+                }
+                decrypt_size = (ssize_t)(p->total_num - mac_len - 4);
+
                 first_block[0] = 0;
 
                 rc = decrypt(session, p->payload + 4,
@@ -255,7 +262,6 @@ fullpacket(LIBSSH2_SESSION * session, int encrypted /* 1 or 0 */ )
                 }
 
                 /* we need buffer for decrypt */
-                decrypt_size = p->total_num - mac_len - 4;
                 decrypt_buffer = LIBSSH2_ALLOC(session, decrypt_size);
                 if(!decrypt_buffer) {
                     return LIBSSH2_ERROR_ALLOC;
@@ -328,6 +334,13 @@ fullpacket(LIBSSH2_SESSION * session, int encrypted /* 1 or 0 */ )
 
             p->payload = data;
             session->fullpacket_payload_len = data_len;
+        }
+
+        /* the payload must at least hold the message type */
+        if(session->fullpacket_payload_len < 1) {
+            LIBSSH2_FREE(session, p->payload);
+            p->payload = NULL;
+            return LIBSSH2_ERROR_PROTO;
         }
 
         session->fullpacket_packet_type = p->payload[0];
@@ -628,6 +641,12 @@ int _libssh2_transport_read(LIBSSH2_SESSION * session)
                     /* we collect entire undecrypted packet including the
                        packet length field that we run MAC over */
                     p->packet_length = _libssh2_ntohu32(block);
+
+                    if(p->packet_length < 1)
+                        return LIBSSH2_ERROR_DECRYPT;
+                    else if(p->packet_length > LIBSSH2_PACKET_MAXPAYLOAD)
+                        return LIBSSH2_ERROR_OUT_OF_BOUNDARY;
+
                     total_num = 4 + p->packet_length +
                         remote_mac->mac_len;
                 }
@@ -815,16 +834,14 @@ int _libssh2_transport_read(LIBSSH2_SESSION * session)
         if(numdecrypt > 0) {
             /* now decrypt the lot */
             if(CRYPT_FLAG_R(session, REQUIRES_FULL_PACKET)) {
-                rc = session->remote.crypt->crypt(session,
+                if(session->remote.crypt->crypt(session,
                                                session->remote.seqno,
                                                &p->buf[p->readidx],
                                                numdecrypt,
                                                &session->remote.crypt_abstract,
-                                               0);
-
-                if(rc != LIBSSH2_ERROR_NONE) {
+                                               0)) {
                     p->total_num = 0;   /* no packet buffer available */
-                    return rc;
+                    return LIBSSH2_ERROR_DECRYPT;
                 }
 
                 memcpy(p->wptr, &p->buf[p->readidx], numbytes);
