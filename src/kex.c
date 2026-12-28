@@ -278,9 +278,10 @@ process_host_key(LIBSSH2_SESSION *session,
     }
 #ifdef LIBSSH2DEBUG
     {
-        char fingerprint[50], *fprint = fingerprint;
+        char fingerprint[MD5_DIGEST_LENGTH * 3 + 1];
+        char *fprint = fingerprint;
         int i;
-        for(i = 0; i < 16; i++, fprint += 3) {
+        for(i = 0; i < MD5_DIGEST_LENGTH; i++, fprint += 3) {
             snprintf(fprint, 4, "%02x:", session->server_hostkey_md5[i]);
         }
         *(--fprint) = '\0';
@@ -306,9 +307,10 @@ process_host_key(LIBSSH2_SESSION *session,
     }
 #ifdef LIBSSH2DEBUG
     {
-        char fingerprint[64], *fprint = fingerprint;
+        char fingerprint[SHA1_DIGEST_LENGTH * 3 + 1];
+        char *fprint = fingerprint;
         int i;
-        for(i = 0; i < 20; i++, fprint += 3) {
+        for(i = 0; i < SHA1_DIGEST_LENGTH; i++, fprint += 3) {
             snprintf(fprint, 4, "%02x:", session->server_hostkey_sha1[i]);
         }
         *(--fprint) = '\0';
@@ -1529,6 +1531,7 @@ kex_method_diffie_hellman_group_exchange_sha1_key_exchange(
         unsigned char *p, *g;
         struct string_buf buf;
         libssh2_sha1_ctx exchange_hash_ctx;
+        int bits;
 
         if(key_state->data_len < 9) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
@@ -1557,6 +1560,14 @@ kex_method_diffie_hellman_group_exchange_sha1_key_exchange(
         if(_libssh2_bn_from_bin(key_state->p, p_len, p)) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
                                  "Invalid DH-SHA1 p");
+            goto dh_gex_clean_exit;
+        }
+
+        bits = (int)_libssh2_bn_bits(key_state->p);
+        if(bits < LIBSSH2_DH_GEX_MINGROUP ||
+           bits > LIBSSH2_DH_GEX_MAXGROUP) {
+            ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
+                                 "DH-SHA1 p out of range");
             goto dh_gex_clean_exit;
         }
 
@@ -1651,6 +1662,7 @@ kex_method_diffie_hellman_group_exchange_sha256_key_exchange(
         size_t p_len, g_len;
         struct string_buf buf;
         libssh2_sha256_ctx exchange_hash_ctx;
+        int bits;
 
         if(key_state->data_len < 9) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
@@ -1679,6 +1691,14 @@ kex_method_diffie_hellman_group_exchange_sha256_key_exchange(
         if(_libssh2_bn_from_bin(key_state->p, p_len, p)) {
             ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
                                  "Invalid DH-SHA256 p");
+            goto dh_gex_clean_exit;
+        }
+
+        bits = (int)_libssh2_bn_bits(key_state->p);
+        if(bits < LIBSSH2_DH_GEX_MINGROUP ||
+           bits > LIBSSH2_DH_GEX_MAXGROUP) {
+            ret = _libssh2_error(session, LIBSSH2_ERROR_PROTO,
+                                 "DH-SHA256 p out of range");
             goto dh_gex_clean_exit;
         }
 
@@ -4107,6 +4127,7 @@ static int kexinit(LIBSSH2_SESSION * session)
         *(s++) = SSH_MSG_KEXINIT;
 
         if(_libssh2_random(s, 16)) {
+            LIBSSH2_FREE(session, data);
             return _libssh2_error(session, LIBSSH2_ERROR_RANDGEN,
                                   "Unable to get random bytes "
                                   "for KEXINIT cookie");
@@ -4149,39 +4170,41 @@ static int kexinit(LIBSSH2_SESSION * session)
 
 #ifdef LIBSSH2DEBUG
         {
-            /* Funnily enough, they'll all "appear" to be '\0' terminated */
             unsigned char *p = data + 21;   /* type(1) + cookie(16) + len(4) */
 
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent KEX: %s", p));
+                           "Sent KEX: %.*s", (int)kex_len, p));
             p += kex_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent HOSTKEY: %s", p));
+                           "Sent HOSTKEY: %.*s", (int)hostkey_len, p));
             p += hostkey_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent CRYPT_CS: %s", p));
+                           "Sent CRYPT_CS: %.*s", (int)crypt_cs_len, p));
             p += crypt_cs_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent CRYPT_SC: %s", p));
+                           "Sent CRYPT_SC: %.*s", (int)crypt_sc_len, p));
             p += crypt_sc_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent MAC_CS: %s", p));
+                           "Sent MAC_CS: %.*s", (int)mac_cs_len, p));
             p += mac_cs_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent MAC_SC: %s", p));
+                           "Sent MAC_SC: %.*s", (int)mac_sc_len, p));
             p += mac_sc_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent COMP_CS: %s", p));
+                           "Sent COMP_CS: %.*s", (int)comp_cs_len, p));
             p += comp_cs_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent COMP_SC: %s", p));
+                           "Sent COMP_SC: %.*s", (int)comp_sc_len, p));
             p += comp_sc_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent LANG_CS: %s", p));
+                           "Sent LANG_CS: %.*s", (int)lang_cs_len, p));
             p += lang_cs_len + 4;
             _libssh2_debug((session, LIBSSH2_TRACE_KEX,
-                           "Sent LANG_SC: %s", p));
-            /* p += lang_sc_len + 4; */
+                           "Sent LANG_SC: %.*s", (int)lang_sc_len, p));
+            p += lang_sc_len;
+            _libssh2_debug((session, LIBSSH2_TRACE_KEX,
+                           "Sent first_kex_packet_follows: %02x", p[0]));
+
         }
 #endif /* LIBSSH2DEBUG */
 
@@ -4268,8 +4291,8 @@ _libssh2_kex_agree_instr(unsigned char *haystack, size_t haystack_len,
 
         /* Needle at X position */
         if((strncmp((char *) s, (const char *) needle, needle_len) == 0) &&
-            (((s - haystack) + needle_len) == haystack_len
-             || s[needle_len] == ',')) {
+            (((s - haystack) + needle_len) == haystack_len ||
+             s[needle_len] == ',')) {
             return s;
         }
     }
@@ -4691,26 +4714,27 @@ static int kex_agree_methods(LIBSSH2_SESSION * session, unsigned char *data,
         return -1;
     }
 
-    if(kex_agree_crypt(session, &session->local, crypt_cs, crypt_cs_len)
-       || kex_agree_crypt(session, &session->remote, crypt_sc, crypt_sc_len)) {
+    if(kex_agree_crypt(session, &session->local, crypt_cs, crypt_cs_len) ||
+       kex_agree_crypt(session, &session->remote, crypt_sc, crypt_sc_len)) {
         return -1;
     }
 
     /* This must happen after kex_agree_crypt since some MACs depend on the
        negotiated crypto method */
-    if(kex_agree_mac(session, &session->local, mac_cs, mac_cs_len)
-       || kex_agree_mac(session, &session->remote, mac_sc, mac_sc_len)) {
+    if(kex_agree_mac(session, &session->local, mac_cs, mac_cs_len) ||
+       kex_agree_mac(session, &session->remote, mac_sc, mac_sc_len)) {
         return -1;
     }
 
-    if(kex_agree_comp(session, &session->local, comp_cs, comp_cs_len)
-       || kex_agree_comp(session, &session->remote, comp_sc, comp_sc_len)) {
+    if(kex_agree_comp(session, &session->local, comp_cs, comp_cs_len) ||
+       kex_agree_comp(session, &session->remote, comp_sc, comp_sc_len)) {
         return -1;
     }
 
 #if 0
-    if(libssh2_kex_agree_lang(session, &session->local, lang_cs, lang_cs_len)
-       || libssh2_kex_agree_lang(session, &session->remote, lang_sc,
+    if(libssh2_kex_agree_lang(session, &session->local, lang_cs,
+                              lang_cs_len) ||
+       libssh2_kex_agree_lang(session, &session->remote, lang_sc,
                                  lang_sc_len)) {
         return -1;
     }
@@ -4853,7 +4877,7 @@ _libssh2_kex_exchange(LIBSSH2_SESSION * session, int reexchange,
         key_state->state = libssh2_NB_state_sent2;
     }
 
-    if(rc == 0 && session->kex) {
+    if(rc == 0 && session->kex && session->kex->exchange_keys) {
         if(key_state->state == libssh2_NB_state_sent2) {
             retcode = session->kex->exchange_keys(session,
                                                   &key_state->key_state_low);
