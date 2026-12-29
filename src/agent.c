@@ -910,7 +910,9 @@ error:
 
     transctx->state = agent_NB_state_init;
 
-    return ssh2_err(session, rc, "agent sign failure");
+    if(rc)
+        return ssh2_err(session, rc, "agent sign failure");
+    return LIBSSH2_ERROR_NONE;
 }
 
 static int agent_list_identities(LIBSSH2_AGENT *agent)
@@ -1059,7 +1061,9 @@ static int agent_list_identities(LIBSSH2_AGENT *agent)
 error:
     SSH2_SAFEFREE(agent->session, transctx->response);
 
-    return ssh2_err(agent->session, rc, "agent list id failed");
+    if(rc)
+        return ssh2_err(agent->session, rc, "agent list id failed");
+    return LIBSSH2_ERROR_NONE;
 }
 
 static void agent_free_identities(LIBSSH2_AGENT *agent)
