@@ -376,6 +376,8 @@ struct key_exchange_state_low {
     size_t mlkem_public_key_len;
     unsigned char *mlkem_private_key; /* ML-KEM private key */
     size_t mlkem_private_key_len;
+    unsigned char *sntrup761_public_key; /* sntrup761 public key */
+    unsigned char *sntrup761_private_key; /* sntrup761 private key */
 };
 
 struct key_exchange_state {
