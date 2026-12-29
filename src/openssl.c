@@ -2043,6 +2043,257 @@ int ssh2_ed25519_new_public(ssh2_ed25519_ctx **ed_ctx,
 }
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+int ssh2_mldsa44_verify(const unsigned char *public_key,
+                        const unsigned char *sig, size_t sig_len,
+                        const unsigned char *m, size_t m_len,
+                        const unsigned char *context, size_t context_len)
+{
+    EVP_PKEY *key = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_SIGNATURE *alg = NULL;
+    OSSL_PARAM params[2];
+    int rc = -1;
+
+    if(sig_len != SSH2_MLDSA44_SIG_LEN || context_len > 255)
+        return -1;
+
+    key = EVP_PKEY_new_raw_public_key_ex(NULL, "ML-DSA-44", NULL, public_key,
+                                         SSH2_MLDSA44_PUBLIC_KEY_LEN);
+    if(!key)
+        goto out;
+    ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
+    alg = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+    if(!ctx || !alg)
+        goto out;
+
+    /* pure ML-DSA: OpenSSL encodes 0 || len(ctx) || ctx || m itself */
+    params[0] = OSSL_PARAM_construct_octet_string(
+        OSSL_SIGNATURE_PARAM_CONTEXT_STRING, SSH2_UNCONST(context),
+        context_len);
+    params[1] = OSSL_PARAM_construct_end();
+    if(EVP_PKEY_verify_message_init(ctx, alg, params) != 1)
+        goto out;
+    if(EVP_PKEY_verify(ctx, sig, sig_len, m, m_len) == 1)
+        rc = 0;
+
+out:
+    EVP_SIGNATURE_free(alg);
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return rc;
+}
+
+/* an ML-DSA-44 key pair from its 32 byte seed (FIPS 204 KeyGen_internal) */
+static EVP_PKEY *ossl_mldsa44_from_seed(const unsigned char *seed)
+{
+    EVP_PKEY *key = NULL;
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-44", NULL);
+    OSSL_PARAM params[2];
+
+    params[0] = OSSL_PARAM_construct_octet_string(
+        OSSL_PKEY_PARAM_ML_DSA_SEED, SSH2_UNCONST(seed),
+        SSH2_MLDSA44_SEED_LEN);
+    params[1] = OSSL_PARAM_construct_end();
+    if(!ctx || EVP_PKEY_fromdata_init(ctx) != 1 ||
+       EVP_PKEY_fromdata(ctx, &key, EVP_PKEY_KEYPAIR, params) != 1)
+        key = NULL;
+    EVP_PKEY_CTX_free(ctx);
+    return key;
+}
+
+static int ossl_public_key_equals(EVP_PKEY *key, const unsigned char *expected,
+                                  size_t expected_len)
+{
+    unsigned char buf[SSH2_MLDSA44_PUBLIC_KEY_LEN];
+    size_t len = sizeof(buf);
+
+    return EVP_PKEY_get_raw_public_key(key, buf, &len) == 1 &&
+           len == expected_len && memcmp(buf, expected, len) == 0;
+}
+
+void ssh2_mldsa44_ed25519_free(ssh2_mldsa44_ed25519_ctx *ctx,
+                               LIBSSH2_SESSION *session)
+{
+    if(!ctx)
+        return;
+    EVP_PKEY_free(ctx->mldsa);
+    EVP_PKEY_free(ctx->ed25519);
+    SSH2_FREE(session, ctx);
+}
+
+/*
+ * The rest of an ssh-mldsa44-ed25519 key in OpenSSH's private key format,
+ * after its name: string public key (ML-DSA-44 || Ed25519), string private
+ * key (the ML-DSA-44 seed, then the Ed25519 seed), string comment, padding.
+ * Both halves are built from the seeds and must give the public key the file
+ * names, so a damaged file is refused rather than signing with another key.
+ */
+static int ossl_mldsa44_ed25519_openssh_priv_to_pubkey(
+    LIBSSH2_SESSION *session, struct string_buf *decrypted,
+    char **method,
+    unsigned char **pubkeydata, size_t *pubkeydata_len,
+    ssh2_mldsa44_ed25519_ctx **out_ctx)
+{
+    static const char method_name[] = "ssh-mldsa44-ed25519";
+    const size_t public_len = SSH2_MLDSA44_PUBLIC_KEY_LEN +
+                              SSH2_ED25519_KEY_LEN;
+    ssh2_mldsa44_ed25519_ctx *ctx = NULL;
+    unsigned char *pub_key, *priv_key, *comment, *p;
+    char *method_buf = NULL;
+    unsigned char *key = NULL;
+    size_t pub_len = 0, priv_len = 0, comment_len = 0, key_len;
+    int i;
+
+    ssh2_deb((session, LIBSSH2_TRACE_AUTH,
+              "Computing ssh-mldsa44-ed25519 keys from private key data"));
+
+    if(ssh2_get_string(decrypted, &pub_key, &pub_len) ||
+       pub_len != public_len)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "Wrong ssh-mldsa44-ed25519 public key length");
+
+    if(ssh2_get_string(decrypted, &priv_key, &priv_len) ||
+       priv_len != SSH2_MLDSA44_SEED_LEN + SSH2_ED25519_KEY_LEN)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "Wrong ssh-mldsa44-ed25519 private key length");
+
+    if(ssh2_get_string(decrypted, &comment, &comment_len))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "Unable to read comment");
+
+    i = 1;
+    while(decrypted->dataptr < decrypted->data + decrypted->len) {
+        if(*decrypted->dataptr != i)
+            return ssh2_err(session, LIBSSH2_ERROR_PROTO, "Wrong padding");
+        i++;
+        decrypted->dataptr++;
+    }
+
+    /* key blob: string name, string (ML-DSA-44 || Ed25519) */
+    key_len = 4 + sizeof(method_name) - 1 + 4 + public_len;
+    ctx = SSH2_CALLOC(session, sizeof(*ctx));
+    method_buf = SSH2_ALLOC(session, sizeof(method_name));
+    key = p = SSH2_ALLOC(session, key_len);
+    if(!ctx || !method_buf || !key) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Unable to allocate memory for ssh-mldsa44-ed25519 key");
+        goto clean_exit;
+    }
+
+    ctx->mldsa = ossl_mldsa44_from_seed(priv_key);
+    ctx->ed25519 = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL,
+                                                priv_key +
+                                                SSH2_MLDSA44_SEED_LEN,
+                                                SSH2_ED25519_KEY_LEN);
+    if(!ctx->mldsa || !ctx->ed25519) {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                 "Unable to build ssh-mldsa44-ed25519 key from seeds");
+        goto clean_exit;
+    }
+
+    if(!ossl_public_key_equals(ctx->mldsa, pub_key,
+                               SSH2_MLDSA44_PUBLIC_KEY_LEN) ||
+       !ossl_public_key_equals(ctx->ed25519,
+                               pub_key + SSH2_MLDSA44_PUBLIC_KEY_LEN,
+                               SSH2_ED25519_KEY_LEN)) {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                 "ssh-mldsa44-ed25519 private key does not match its "
+                 "public key");
+        goto clean_exit;
+    }
+
+    memcpy(method_buf, method_name, sizeof(method_name));
+    ssh2_store_str(&p, method_name, sizeof(method_name) - 1);
+    ssh2_store_str(&p, pub_key, public_len);
+
+    if(method)
+        *method = method_buf;
+    else
+        SSH2_FREE(session, method_buf);
+    if(pubkeydata)
+        *pubkeydata = key;
+    else
+        SSH2_FREE(session, key);
+    if(pubkeydata_len)
+        *pubkeydata_len = key_len;
+    if(out_ctx)
+        *out_ctx = ctx;
+    else
+        ssh2_mldsa44_ed25519_free(ctx, session);
+
+    return 0;
+
+clean_exit:
+    ssh2_mldsa44_ed25519_free(ctx, session);
+    if(method_buf)
+        SSH2_FREE(session, method_buf);
+    if(key)
+        SSH2_FREE(session, key);
+    return -1;
+}
+
+int ssh2_mldsa44_ed25519_new_priv(ssh2_mldsa44_ed25519_ctx **ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *filename,
+                                  const char *blob, size_t blob_len,
+                                  const char *passphrase)
+{
+    /* the only format that holds these keys */
+    return ossl_key_from_openssh(session, (void **)ctx, "ssh-mldsa44-ed25519",
+                                 NULL, NULL, NULL,
+                                 filename, blob, blob_len, passphrase);
+}
+
+int ssh2_mldsa44_ed25519_sign(ssh2_mldsa44_ed25519_ctx *ctx,
+                              const unsigned char *m, size_t m_len,
+                              const unsigned char *context,
+                              size_t context_len, unsigned char *sig)
+{
+    EVP_PKEY_CTX *pctx = NULL;
+    EVP_SIGNATURE *alg = NULL;
+    EVP_MD_CTX *md = NULL;
+    OSSL_PARAM params[2];
+    size_t mldsa_len = SSH2_MLDSA44_SIG_LEN;
+    size_t ed25519_len = SSH2_ED25519_SIG_LEN;
+    int rc = -1;
+
+    if(!ctx || !ctx->mldsa || !ctx->ed25519 || context_len > 255)
+        return -1;
+
+    /* pure ML-DSA, hedged with fresh randomness as OpenSSL does by default
+       and FIPS 204 recommends */
+    pctx = EVP_PKEY_CTX_new_from_pkey(NULL, ctx->mldsa, NULL);
+    alg = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+    md = EVP_MD_CTX_new();
+    if(!pctx || !alg || !md)
+        goto out;
+
+    params[0] = OSSL_PARAM_construct_octet_string(
+        OSSL_SIGNATURE_PARAM_CONTEXT_STRING, SSH2_UNCONST(context),
+        context_len);
+    params[1] = OSSL_PARAM_construct_end();
+    if(EVP_PKEY_sign_message_init(pctx, alg, params) != 1 ||
+       EVP_PKEY_sign(pctx, sig, &mldsa_len, m, m_len) != 1 ||
+       mldsa_len != SSH2_MLDSA44_SIG_LEN)
+        goto out;
+
+    if(EVP_DigestSignInit(md, NULL, NULL, NULL, ctx->ed25519) != 1 ||
+       EVP_DigestSign(md, sig + SSH2_MLDSA44_SIG_LEN, &ed25519_len,
+                      m, m_len) != 1 ||
+       ed25519_len != SSH2_ED25519_SIG_LEN)
+        goto out;
+
+    rc = 0;
+
+out:
+    EVP_MD_CTX_free(md);
+    EVP_SIGNATURE_free(alg);
+    EVP_PKEY_CTX_free(pctx);
+    return rc;
+}
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 #if LIBSSH2_MLKEM
 
 int ssh2_mlkem_new(LIBSSH2_SESSION *session, int mlkem_size,
@@ -3423,6 +3674,15 @@ static int ossl_key_from_openssh(LIBSSH2_SESSION *session,
                                                     pubkeydata, pubkeydata_len,
                                                     NULL, NULL, NULL, NULL,
                                                  (ssh2_ed25519_ctx **)key_ctx);
+#endif
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+    if(SSH2_IS_LITERAL(buf, buf_len, "ssh-mldsa44-ed25519") &&
+       (!want_method || !strcmp("ssh-mldsa44-ed25519", want_method)))
+        rc = ossl_mldsa44_ed25519_openssh_priv_to_pubkey(session, decrypted,
+                                                         method,
+                                                         pubkeydata,
+                                                         pubkeydata_len,
+                                         (ssh2_mldsa44_ed25519_ctx **)key_ctx);
 #endif
 #if LIBSSH2_RSA
     if(SSH2_IS_LITERAL(buf, buf_len, "ssh-rsa") &&

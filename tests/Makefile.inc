@@ -56,12 +56,14 @@ CONTAINER_TESTS_STATIC = \
   test_hostkey
 
 STANDALONE_TESTS_STATIC = \
+  test_mldsa_hostkey \
   test_simple
 
 # Copy of the above for Makefile.am.
 # Is there a way to reuse the lists above?
 test_auth_keyboard_info_request_LDFLAGS = -static
 test_hostkey_LDFLAGS = -static
+test_mldsa_hostkey_LDFLAGS = -static
 test_simple_LDFLAGS = -static
 
 librunner_la_SOURCES = \
@@ -72,6 +74,17 @@ librunner_la_SOURCES = \
 EXTRA_DIST = \
   .checksrc \
   CMakeLists.txt \
+  mldsa44_ed25519/msg1 \
+  mldsa44_ed25519/msg2 \
+  mldsa44_ed25519/msg3 \
+  mldsa44_ed25519/msg4 \
+  mldsa44_ed25519/msg5 \
+  mldsa44_ed25519/pub.bin \
+  mldsa44_ed25519/sig1.bin \
+  mldsa44_ed25519/sig2.bin \
+  mldsa44_ed25519/sig3.bin \
+  mldsa44_ed25519/sig4.bin \
+  mldsa44_ed25519/sig5.bin \
   keys-dump.sh \
   keys-generate.sh \
   keys/ca_host_ecdsa \

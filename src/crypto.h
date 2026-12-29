@@ -123,6 +123,10 @@ void ssh2_hmac_cleanup(ssh2_hmac_ctx *ctx);
 #define SSH2_MLKEM_1024_PUBLIC_KEY_LEN  1568
 #define SSH2_MLKEM_1024_CIPHERTEXT      1568
 
+#define SSH2_MLDSA44_SEED_LEN           32
+#define SSH2_MLDSA44_PUBLIC_KEY_LEN     1312
+#define SSH2_MLDSA44_SIG_LEN            2420
+
 #if LIBSSH2_RSA
 int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
                  const unsigned char *edata, size_t elen,
@@ -267,6 +271,34 @@ int ssh2_mlkem_get_sk(unsigned char *out_shared_key,
                       uint8_t *private_key,
                       uint8_t *server_ciphertext);
 #endif /* LIBSSH2_MLKEM */
+
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+/* pure ML-DSA-44 verification (FIPS 204) with a context string; 0 when the
+   signature is valid */
+int ssh2_mldsa44_verify(const unsigned char *public_key,
+                        const unsigned char *sig, size_t sig_len,
+                        const unsigned char *m, size_t m_len,
+                        const unsigned char *context, size_t context_len);
+
+/* read an ssh-mldsa44-ed25519 private key from an OpenSSH key file, whose
+   private key is the ML-DSA-44 seed followed by the Ed25519 seed */
+int ssh2_mldsa44_ed25519_new_priv(ssh2_mldsa44_ed25519_ctx **ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *filename,
+                                  const char *blob, size_t blob_len,
+                                  const char *passphrase);
+
+/* sign m with both halves into sig, SSH2_MLDSA44_SIG_LEN bytes of pure
+   ML-DSA-44 with the context string followed by SSH2_ED25519_SIG_LEN bytes
+   of Ed25519; 0 on success */
+int ssh2_mldsa44_ed25519_sign(ssh2_mldsa44_ed25519_ctx *ctx,
+                              const unsigned char *m, size_t m_len,
+                              const unsigned char *context,
+                              size_t context_len, unsigned char *sig);
+
+void ssh2_mldsa44_ed25519_free(ssh2_mldsa44_ed25519_ctx *ctx,
+                               LIBSSH2_SESSION *session);
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
 
 int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
                      unsigned char *iv, unsigned char *secret, int encrypt);

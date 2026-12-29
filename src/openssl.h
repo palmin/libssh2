@@ -170,6 +170,15 @@
 # define LIBSSH2_MLKEM 0
 #endif
 
+/* ML-DSA-44 for the ssh-mldsa44-ed25519 host and user keys, also 3.5 */
+#if !defined(LIBSSH2_WOLFSSL) && \
+    OPENSSL_VERSION_NUMBER >= 0x30500000L && \
+    !defined(LIBRESSL_VERSION_NUMBER)
+# define LIBSSH2_MLDSA 1
+#else
+# define LIBSSH2_MLDSA 0
+#endif
+
 #ifdef OPENSSL_NO_MD5
 # define LIBSSH2_MD5 0
 #else
@@ -313,6 +322,15 @@ typedef enum {
 #define ssh2_ed25519_free(ed_ctx, session) \
     (EVP_PKEY_free(ed_ctx), (void)(session))
 #endif /* LIBSSH2_ED25519 */
+
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+/* the private ssh-mldsa44-ed25519 key: both halves built from the seeds in
+   an OpenSSH key file */
+typedef struct {
+    EVP_PKEY *mldsa;
+    EVP_PKEY *ed25519;
+} ssh2_mldsa44_ed25519_ctx;
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
 
 #define SSH2_CIPHER_T(name)          const EVP_CIPHER *(*(name))(void)
 
