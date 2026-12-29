@@ -904,8 +904,10 @@ int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
                        Only the first announcement counts, so the blobs it
                        hands out stay valid for the session, as documented;
                        sshd sends one and OpenSSH's client ends the connection
-                       on a second */
-                    if(SSH2_IS_LITERAL(data + 5, len,
+                       on a second. One before authentication is not from sshd
+                       and must not take the place of the real one */
+                    if((session->state & SSH2_STATE_AUTHENTICATED) &&
+                       SSH2_IS_LITERAL(data + 5, len,
                                        "hostkeys-00@openssh.com")) {
                         size_t keys_len = datalen - (6 + len);
                         if(session->hostkeys_announced)
@@ -1211,8 +1213,9 @@ ssh2_packet_add_jump_point1:
                 }
 
                 if(want_reply) {
-                    unsigned char packet[5];
+                    unsigned char *packet;
 ssh2_packet_add_jump_point4:
+                    packet = session->packAdd_failure_packet;
                     session->packAdd_state = ssh2_NB_state_jump4;
                     packet[0] = SSH_MSG_CHANNEL_FAILURE;
                     memcpy(&packet[1], data + 1, 4);

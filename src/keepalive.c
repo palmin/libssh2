@@ -67,11 +67,13 @@ int libssh2_keepalive_send(LIBSSH2_SESSION *session, int *seconds_to_next)
     if(now >= session->keepalive_last_sent + session->keepalive_interval) {
         /* Format is
            "SSH_MSG_GLOBAL_REQUEST || 4-byte len || str || want-reply". */
-        unsigned char keepalive_data[] =
-            "\x50\x00\x00\x00\x15keepalive@libssh2.orgW";
-        size_t len = sizeof(keepalive_data) - 1;
+        static const char request[] =
+            "\x50\x00\x00\x00\x15keepalive@libssh2.org";
+        unsigned char *keepalive_data = session->keepalive_data;
+        size_t len = sizeof(session->keepalive_data);
         int rc;
 
+        memcpy(keepalive_data, request, len - 1);
         keepalive_data[len - 1] = (unsigned char)session->keepalive_want_reply;
 
         rc = ssh2_transport_send(session, keepalive_data, len, NULL, 0);

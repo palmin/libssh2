@@ -2347,7 +2347,7 @@ ssize_t libssh2_channel_write_ex(LIBSSH2_CHANNEL *channel, int stream_id,
 static int channel_send_eof(LIBSSH2_CHANNEL *channel)
 {
     LIBSSH2_SESSION *session = channel->session;
-    unsigned char packet[5]; /* packet_type(1) + channelno(4) */
+    unsigned char *packet = channel->eof_packet;
     int rc;
 
     ssh2_deb((session, LIBSSH2_TRACE_CONN, "Sending EOF on channel %u/%u",

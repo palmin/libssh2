@@ -359,8 +359,13 @@ static int kex_finish(LIBSSH2_SESSION *session,
                              &exchange_state->req_state);
     if(rc == LIBSSH2_ERROR_EAGAIN)
         return rc;
-    if(rc)
+    if(rc) {
+        /* our NEWKEYS is sent, so the server expects the new keys, and with
+           strict key exchange our sequence number started over: anything
+           sent with the old keys would reuse nonces */
+        session->keys_failed = 1;
         return ssh2_err(session, rc, "Timed out waiting for NEWKEYS");
+    }
 
     /* The first key exchange has been performed,
        switch to active crypt/comp/mac mode */

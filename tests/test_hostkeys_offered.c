@@ -79,6 +79,15 @@ int main(int argc, char *argv[])
     /* past the key exchange, where sshd's announcement arrives */
     session->state &= ~SSH2_STATE_INITIAL_KEX;
 
+    /* one before authentication is not from sshd and does not count */
+    if(announce(session, 0x33) ||
+       libssh2_session_hostkey_offered(session, 0, &key, &key_len,
+                                       &type) != 1) {
+        fprintf(stderr, "announcement before authentication offered\n");
+        failures++;
+    }
+    session->state |= SSH2_STATE_AUTHENTICATED;
+
     if(announce(session, 0x11) ||
        libssh2_session_hostkey_offered(session, 0, &key, &key_len, &type) ||
        type != LIBSSH2_HOSTKEY_TYPE_ED25519 || !key) {

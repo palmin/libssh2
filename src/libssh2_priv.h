@@ -539,6 +539,10 @@ struct _LIBSSH2_CHANNEL {
     ssh2_NB_states close_state;
     unsigned char close_packet[5];
 
+    /* State variables used in channel_send_eof(). Here rather than on the
+       stack, as only the same address can complete a partly sent packet */
+    unsigned char eof_packet[5]; /* packet_type(1) + channelno(4) */
+
     /* State variables used in channel_wait_eof() */
     ssh2_NB_states wait_eof_state;
 
@@ -971,6 +975,7 @@ struct _LIBSSH2_SESSION {
 
     /* State variables used in ssh2_packet_add() */
     ssh2_NB_states packAdd_state;
+    unsigned char packAdd_failure_packet[5];
     LIBSSH2_CHANNEL *packAdd_channelp; /* keeper of the channel during EAGAIN
                                           states */
     struct packet_queue_listener_state packAdd_Qlstn_state;
@@ -1017,6 +1022,9 @@ struct _LIBSSH2_SESSION {
     ssh2_timediff_t keepalive_interval;
     int keepalive_want_reply;
     ssh2_time_t keepalive_last_sent;
+    /* the last keepalive, which nobody sends again when only part of it got
+       out, so that ssh2_transport_send() completes it before other packets */
+    unsigned char keepalive_data[1 + 4 + 21 + 1];
 
     /* Configurable timeout for packets. Replaces LIBSSH2_READ_TIMEOUT */
     ssh2_timediff_t packet_read_timeout;

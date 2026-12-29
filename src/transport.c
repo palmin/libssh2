@@ -1044,6 +1044,14 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
         transport_debugdump(session, "ssh2_transport_send() plain2",
                             data2, data2_len);
 
+    /* libssh2_keepalive_send() does not come back for a keepalive that was
+       only partly sent, so whoever sends next completes it */
+    if(p->olen && p->odata == session->keepalive_data && data != p->odata) {
+        rc = transport_send_existing(session, p->odata, p->olen, &ret);
+        if(rc)
+            return rc;
+    }
+
     /* Finish flushing any partially-sent packet BEFORE redirecting into a key
      * re-exchange. A packet already in transmission can only be completed by
      * a transport_send call with that same packet (transport_send_existing()

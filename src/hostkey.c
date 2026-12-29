@@ -923,8 +923,10 @@ static int hostkey_method_ssh_ecdsa_init_cert(
     if(ssh2_get_chars(&buf, &type_str, &type_len))
         return -1;
 
-    /* cert type string must match the negotiated host key method */
-    if(type_len != strlen(session->hostkey->name) ||
+    /* cert type string must match the negotiated host key method, which is
+       missing when libssh2_verify_with_publickey is given a certificate on a
+       session without a handshake */
+    if(!session->hostkey || type_len != strlen(session->hostkey->name) ||
        strncmp(type_str, session->hostkey->name, type_len))
         return -1;
 
@@ -1887,6 +1889,13 @@ static int hostkey_prove(LIBSSH2_SESSION *session, const unsigned char *key,
         { SSH_MSG_REQUEST_SUCCESS, SSH_MSG_REQUEST_FAILURE, 0 };
     static const char request[] = "hostkeys-prove-00@openssh.com";
     int rc;
+
+    /* a call that continues a proof must not take its result for another key */
+    if(session->hkprove_state != ssh2_NB_state_idle &&
+       (key_len != session->hkprove_key_len ||
+        memcmp(key, session->hkprove_key, key_len)))
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Another host key is still being proven");
 
     if(session->hkprove_state == ssh2_NB_state_idle) {
         const struct hostkey_method *method =
