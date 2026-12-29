@@ -924,6 +924,31 @@ struct _LIBSSH2_SESSION {
     size_t direct_shost_len;
     size_t direct_message_len;
 
+    /* the key blobs the server announced in OpenSSH's hostkeys-00@openssh.com
+       global request after authentication, as sent: a sequence of strings.
+       Only the first announcement is kept, so the blobs handed out stay valid
+       for the session; OpenSSH's own client ends the connection on a second */
+    unsigned char *hostkeys_offered;
+    size_t hostkeys_offered_len;
+    int hostkeys_announced;
+
+    /* the key blobs already sent in hostkeys-prove-00@openssh.com requests on
+       this connection, as strings; OpenSSH ends the connection when a key is
+       asked for twice */
+    unsigned char *hostkeys_proven;
+    size_t hostkeys_proven_len;
+
+    /* State variables used in libssh2_session_hostkey_prove(). The key is
+       copied when a proof starts and used from there on, as the caller's may
+       not outlive the packets read while waiting for the reply */
+    ssh2_NB_states hkprove_state;
+    unsigned char *hkprove_packet;
+    size_t hkprove_packet_len;
+    struct packet_requirev_state hkprove_packet_requirev_state;
+    unsigned char *hkprove_key;
+    size_t hkprove_key_len;
+    const struct hostkey_method *hkprove_method;
+
     /* State variables used in libssh2_channel_forward_listen_ex() */
     ssh2_NB_states fwdLstn_state;
     unsigned char *fwdLstn_packet;

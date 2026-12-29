@@ -1010,6 +1010,14 @@ static int session_free(LIBSSH2_SESSION *session)
         SSH2_FREE(session, session->direct_message);
     if(session->fwdLstn_packet)
         SSH2_FREE(session, session->fwdLstn_packet);
+    if(session->hostkeys_offered)
+        SSH2_FREE(session, session->hostkeys_offered);
+    if(session->hkprove_packet)
+        SSH2_FREE(session, session->hkprove_packet);
+    if(session->hkprove_key)
+        SSH2_FREE(session, session->hkprove_key);
+    if(session->hostkeys_proven)
+        SSH2_FREE(session, session->hostkeys_proven);
     if(session->pkeyInit_data)
         SSH2_FREE(session, session->pkeyInit_data);
     if(session->scpRecv_command)

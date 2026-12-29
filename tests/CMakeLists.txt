@@ -41,6 +41,13 @@ include("${CMAKE_CURRENT_BINARY_DIR}/Makefile.inc.cmake")
 list(APPEND CONTAINER_TESTS ${CONTAINER_TESTS_STATIC})
 list(APPEND STANDALONE_TESTS ${STANDALONE_TESTS_STATIC})
 
+# test_kex_hybrid_failure fails a hash by replacing libcrypto's EVP_DigestUpdate,
+# which a program can only do when libcrypto is a shared library
+if(NOT CRYPTO_BACKEND STREQUAL "OpenSSL" OR
+   OPENSSL_CRYPTO_LIBRARY MATCHES "\\${CMAKE_STATIC_LIBRARY_SUFFIX}$")
+  list(REMOVE_ITEM CONTAINER_TESTS test_kex_hybrid_failure)
+endif()
+
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
   find_program(GCOV_PATH "gcov")
   if(GCOV_PATH)

@@ -33,6 +33,10 @@
 
 #include "libssh2_priv.h"
 
+#include "packet.h"
+#include "session.h"
+#include "transport.h"
+
 #if LIBSSH2_RSA
 /* *********
  * ssh-rsa *
@@ -1669,4 +1673,341 @@ const char *libssh2_session_hostkey(LIBSSH2_SESSION *session, size_t *len,
         *type = LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
 
     return NULL;
+}
+
+/*
+ * One of the host keys the server announced with OpenSSH's
+ * hostkeys-00@openssh.com global request, which sshd sends right after
+ * authentication and libssh2 reads with the next packets, for example while
+ * opening the first channel. Returns 0 with the key blob at index, valid until
+ * the session is freed, and 1 when there is no key at index or the server
+ * announced none. A second announcement is ignored, so the blobs stay as they
+ * were; sshd sends one and OpenSSH's client ends the connection on another.
+ */
+int libssh2_session_hostkey_offered(LIBSSH2_SESSION *session, size_t index,
+                                    const char **key, size_t *key_len,
+                                    int *type)
+{
+    struct string_buf buf;
+    unsigned char *blob;
+    size_t blob_len;
+    size_t i;
+
+    if(!session || !key || !key_len)
+        return LIBSSH2_ERROR_BAD_USE;
+
+    buf.data = session->hostkeys_offered;
+    buf.dataptr = buf.data;
+    buf.len = session->hostkeys_offered_len;
+
+    for(i = 0; buf.data; i++) {
+        if(ssh2_get_string(&buf, &blob, &blob_len))
+            break;
+        if(i == index) {
+            *key = (const char *)blob;
+            *key_len = blob_len;
+            if(type)
+                *type = hostkey_type(blob, blob_len);
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+/* the host key method whose name is the string a blob starts with */
+static const struct hostkey_method *hostkey_method_for_blob(
+    const unsigned char *blob, size_t blob_len)
+{
+    const struct hostkey_method **method;
+    size_t name_len;
+
+    if(blob_len < 4)
+        return NULL;
+    name_len = ssh2_ntohu32(blob);
+    if(name_len > blob_len - 4)
+        return NULL;
+
+    for(method = hostkey_methods; *method; method++) {
+        if(strlen((*method)->name) == name_len &&
+           !memcmp((*method)->name, blob + 4, name_len))
+            return *method;
+    }
+
+    return NULL;
+}
+
+/* drops replies to earlier global requests still queued, such as the
+   failures OpenSSH answers keepalive@openssh.com with, so the reply read next
+   is the one to this request */
+static void hostkey_drop_global_replies(LIBSSH2_SESSION *session)
+{
+    struct packet *packet = ssh2_list_first(&session->packets);
+
+    while(packet) {
+        struct packet *next = ssh2_list_next(&packet->node);
+        if(packet->data_len >= 1 &&
+           (packet->data[0] == SSH_MSG_REQUEST_SUCCESS ||
+            packet->data[0] == SSH_MSG_REQUEST_FAILURE)) {
+            ssh2_list_remove(&packet->node);
+            SSH2_FREE(session, packet->data);
+            SSH2_FREE(session, packet);
+        }
+        packet = next;
+    }
+}
+
+/* whether a key was already sent in a hostkeys-prove request on this
+   connection; sshd's monitor ends the connection on a second request */
+static int hostkey_already_proven(LIBSSH2_SESSION *session,
+                                  const unsigned char *key, size_t key_len)
+{
+    struct string_buf buf;
+    unsigned char *blob;
+    size_t blob_len;
+
+    buf.data = session->hostkeys_proven;
+    buf.dataptr = buf.data;
+    buf.len = session->hostkeys_proven_len;
+
+    while(buf.data && !ssh2_get_string(&buf, &blob, &blob_len)) {
+        if(blob_len == key_len && !memcmp(blob, key, key_len))
+            return 1;
+    }
+
+    return 0;
+}
+
+static int hostkey_note_proven(LIBSSH2_SESSION *session,
+                               const unsigned char *key, size_t key_len)
+{
+    size_t len = session->hostkeys_proven_len + 4 + key_len;
+    unsigned char *list = session->hostkeys_proven ?
+        SSH2_REALLOC(session, session->hostkeys_proven, len) :
+        SSH2_ALLOC(session, len);
+    unsigned char *s;
+
+    if(!list)
+        return -1;
+    s = list + session->hostkeys_proven_len;
+    ssh2_store_str(&s, key, key_len);
+    session->hostkeys_proven = list;
+    session->hostkeys_proven_len = len;
+
+    return 0;
+}
+
+/* ends the proof in progress: forgets its request and its copy of the key */
+static void hostkey_prove_reset(LIBSSH2_SESSION *session)
+{
+    if(session->hkprove_packet)
+        SSH2_SAFEFREE(session, session->hkprove_packet);
+    if(session->hkprove_key)
+        SSH2_SAFEFREE(session, session->hkprove_key);
+    session->hkprove_key_len = 0;
+    session->hkprove_method = NULL;
+    session->hkprove_state = ssh2_NB_state_idle;
+}
+
+/* checks the reply to a hostkeys-prove request: a signature over string
+   request, string session_id, string key. sshd signs an RSA key's proof with
+   the signature type negotiated for the session when that was RSA, and
+   otherwise with its default for RSA keys, so the signature says which. That
+   is safe for SHA-1 too, as it signs data bound to this session */
+static int hostkey_check_proof(LIBSSH2_SESSION *session,
+                               const char *request, size_t request_len,
+                               unsigned char *data, size_t data_len)
+{
+    const struct hostkey_method *method = session->hkprove_method;
+    const unsigned char *key = session->hkprove_key;
+    size_t key_len = session->hkprove_key_len;
+    struct string_buf buf;
+    unsigned char *sig;
+    size_t sig_len;
+    unsigned char *signed_data, *s;
+    size_t signed_len;
+    void *abstract = NULL;
+    int verified;
+
+    if(data_len < 1 || data[0] != SSH_MSG_REQUEST_SUCCESS)
+        return ssh2_err(session, LIBSSH2_ERROR_REQUEST_DENIED,
+                        "Server did not prove it holds the host key");
+
+    buf.data = data;
+    buf.dataptr = data + 1;
+    buf.len = data_len;
+    if(ssh2_get_string(&buf, &sig, &sig_len) || !ssh2_eob(&buf))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "Malformed hostkeys-prove reply");
+
+    if(!strcmp(method->name, "ssh-rsa")) {
+        method = hostkey_method_for_blob(sig, sig_len);
+        if(!method || (strcmp(method->name, "rsa-sha2-512") &&
+                       strcmp(method->name, "rsa-sha2-256") &&
+                       strcmp(method->name, "ssh-rsa")))
+            return ssh2_err(session, LIBSSH2_ERROR_HOSTKEY_SIGN,
+                            "Host key proof has an unknown RSA signature "
+                            "type");
+        ssh2_deb((session, LIBSSH2_TRACE_KEX,
+                  "RSA host key proof signed with %s", method->name));
+    }
+    else if(hostkey_method_for_blob(sig, sig_len) != method)
+        return ssh2_err(session, LIBSSH2_ERROR_HOSTKEY_SIGN,
+                        "Host key proof has a signature of another type");
+
+    signed_len = 4 + request_len + 4 + session->session_id_len + 4 + key_len;
+    s = signed_data = SSH2_ALLOC(session, signed_len);
+    if(!signed_data)
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate memory for hostkeys-prove check");
+    ssh2_store_str(&s, request, request_len);
+    ssh2_store_str(&s, session->session_id, session->session_id_len);
+    ssh2_store_str(&s, key, key_len);
+
+    verified = method->init(session, key, key_len, &abstract) == 0 &&
+               method->sig_verify(session, sig, sig_len, signed_data,
+                                  signed_len, &abstract) == 0;
+    if(abstract && method->dtor)
+        method->dtor(session, &abstract);
+    SSH2_FREE(session, signed_data);
+
+    return verified ? 0 : ssh2_err(session, LIBSSH2_ERROR_HOSTKEY_SIGN,
+                                   "Host key proof does not verify");
+}
+
+/*
+ * Sends hostkeys-prove-00@openssh.com for one announced key and verifies the
+ * server's signature, as OpenSSH's client_global_hostkeys_prove_confirm does.
+ * DSA keys are refused, and certificates are never announced.
+ */
+static int hostkey_prove(LIBSSH2_SESSION *session, const unsigned char *key,
+                         size_t key_len)
+{
+    static const unsigned char reply_codes[3] =
+        { SSH_MSG_REQUEST_SUCCESS, SSH_MSG_REQUEST_FAILURE, 0 };
+    static const char request[] = "hostkeys-prove-00@openssh.com";
+    int rc;
+
+    if(session->hkprove_state == ssh2_NB_state_idle) {
+        const struct hostkey_method *method =
+            hostkey_method_for_blob(key, key_len);
+        unsigned char *s;
+
+        if(!method || !method->init || !method->sig_verify ||
+           !strcmp(method->name, "ssh-dss") || strstr(method->name, "-cert"))
+            return ssh2_err(session, LIBSSH2_ERROR_METHOD_NOT_SUPPORTED,
+                            "Host key type cannot be proven");
+        if(!session->session_id || !session->session_id_len)
+            return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                            "No key exchange to prove the host key for");
+        if(hostkey_already_proven(session, key, key_len))
+            return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                            "Host key was already asked for on this "
+                            "connection, which OpenSSH answers by "
+                            "disconnecting");
+
+        /* packet_type(1) + request_len(4) + request + want_reply(1) +
+           key_len(4) + key */
+        session->hkprove_packet_len = 1 + 4 + (sizeof(request) - 1) + 1 +
+                                      4 + key_len;
+        s = session->hkprove_packet =
+            SSH2_ALLOC(session, session->hkprove_packet_len);
+        /* the caller's key is only read here: the proof works on its own
+           copy until it ends, also across calls in non-blocking mode, as
+           packets read while waiting for the reply can outlive the caller's */
+        session->hkprove_key = SSH2_ALLOC(session, key_len);
+        if(!s || !session->hkprove_key) {
+            hostkey_prove_reset(session);
+            return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                            "Unable to allocate memory for "
+                            "hostkeys-prove request");
+        }
+        memcpy(session->hkprove_key, key, key_len);
+        session->hkprove_key_len = key_len;
+        session->hkprove_method = method;
+
+        *(s++) = SSH_MSG_GLOBAL_REQUEST;
+        ssh2_store_str(&s, request, sizeof(request) - 1);
+        *(s++) = 0x01; /* want_reply */
+        ssh2_store_str(&s, key, key_len);
+
+        hostkey_drop_global_replies(session);
+        memset(&session->hkprove_packet_requirev_state, 0,
+               sizeof(session->hkprove_packet_requirev_state));
+
+        session->hkprove_state = ssh2_NB_state_created;
+    }
+
+    if(session->hkprove_state == ssh2_NB_state_created) {
+        rc = ssh2_transport_send(session, session->hkprove_packet,
+                                 session->hkprove_packet_len, NULL, 0);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return ssh2_err(session, rc,
+                            "Would block sending hostkeys-prove request");
+        if(rc) {
+            hostkey_prove_reset(session);
+            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
+                            "Unable to send hostkeys-prove request");
+        }
+        SSH2_SAFEFREE(session, session->hkprove_packet);
+        if(hostkey_note_proven(session, session->hkprove_key,
+                               session->hkprove_key_len)) {
+            hostkey_prove_reset(session);
+            return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                            "Unable to allocate memory for "
+                            "hostkeys-prove request");
+        }
+        session->hkprove_state = ssh2_NB_state_sent;
+    }
+
+    if(session->hkprove_state == ssh2_NB_state_sent) {
+        unsigned char *data = NULL;
+        size_t data_len;
+
+        rc = ssh2_packet_requirev(session, reply_codes, &data, &data_len,
+                                  0, NULL, 0,
+                                  &session->hkprove_packet_requirev_state);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return ssh2_err(session, rc,
+                            "Would block waiting for hostkeys-prove reply");
+        if(rc) {
+            hostkey_prove_reset(session);
+            return ssh2_err(session, rc,
+                            "No reply to hostkeys-prove request");
+        }
+
+        rc = hostkey_check_proof(session, request, sizeof(request) - 1,
+                                 data, data_len);
+        SSH2_FREE(session, data);
+        hostkey_prove_reset(session);
+        return rc;
+    }
+
+    hostkey_prove_reset(session);
+    return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                    "Unexpected hostkeys-prove state");
+}
+
+/*
+ * Asks the server to prove that it holds a host key it announced (see
+ * libssh2_session_hostkey_offered) and verifies the proof with the session's
+ * key exchange, so a client can store a new key type such as
+ * ssh-mldsa44-ed25519 for a server it already trusts, as OpenSSH's
+ * UpdateHostKeys does. Returns 0 when proven. Each key can be asked for once
+ * per connection, as OpenSSH disconnects on a second request; a repeat
+ * returns LIBSSH2_ERROR_BAD_USE without sending anything. Call it while no
+ * other global request (keepalive with reply, tcpip-forward) is waiting for
+ * its reply; a reply mixed up with one of those can only make the proof fail.
+ */
+int libssh2_session_hostkey_prove(LIBSSH2_SESSION *session, const char *key,
+                                  size_t key_len)
+{
+    int rc;
+
+    if(!session || !key || !key_len)
+        return LIBSSH2_ERROR_BAD_USE;
+
+    BLOCK_ADJUST(rc, session,
+                 hostkey_prove(session, (const unsigned char *)key, key_len));
+    return rc;
 }

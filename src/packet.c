@@ -898,6 +898,31 @@ int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
                     ssh2_deb((session, LIBSSH2_TRACE_CONN,
                               "Received global request type %.*s (wr %X)",
                               (int)len, data + 5, want_reply));
+
+                    /* keep the host keys OpenSSH announces after
+                       authentication, for libssh2_session_hostkey_offered.
+                       Only the first announcement counts, so the blobs it
+                       hands out stay valid for the session, as documented;
+                       sshd sends one and OpenSSH's client ends the connection
+                       on a second */
+                    if(SSH2_IS_LITERAL(data + 5, len,
+                                       "hostkeys-00@openssh.com")) {
+                        size_t keys_len = datalen - (6 + len);
+                        if(session->hostkeys_announced)
+                            ssh2_deb((session, LIBSSH2_TRACE_CONN,
+                                      "Ignoring repeated host key "
+                                      "announcement"));
+                        else {
+                            session->hostkeys_announced = 1;
+                            session->hostkeys_offered = keys_len ?
+                                SSH2_ALLOC(session, keys_len) : NULL;
+                            if(session->hostkeys_offered) {
+                                memcpy(session->hostkeys_offered,
+                                       data + 6 + len, keys_len);
+                                session->hostkeys_offered_len = keys_len;
+                            }
+                        }
+                    }
                 }
 
                 if(want_reply) {
