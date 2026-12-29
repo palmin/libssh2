@@ -262,6 +262,9 @@ LIBSSH2_CHANNEL *ssh2_channel_open(LIBSSH2_SESSION *session,
 
         if(session->open_data[0] == SSH_MSG_CHANNEL_OPEN_FAILURE) {
             unsigned int reason_code;
+            const char *reason;
+            char description[201];
+            size_t description_len = 0;
 
             if(session->open_data_len < 9) {
                 ssh2_err(session, LIBSSH2_ERROR_PROTO,
@@ -272,25 +275,50 @@ LIBSSH2_CHANNEL *ssh2_channel_open(LIBSSH2_SESSION *session,
             reason_code = ssh2_ntohu32(session->open_data + 5);
             switch(reason_code) {
             case SSH_OPEN_ADMINISTRATIVELY_PROHIBITED:
-                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                         "Channel open failure (administratively prohibited)");
+                reason = "Channel open failure (administratively prohibited)";
                 break;
             case SSH_OPEN_CONNECT_FAILED:
-                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                         "Channel open failure (connect failed)");
+                reason = "Channel open failure (connect failed)";
                 break;
             case SSH_OPEN_UNKNOWN_CHANNELTYPE:
-                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                         "Channel open failure (unknown channel type)");
+                reason = "Channel open failure (unknown channel type)";
                 break;
             case SSH_OPEN_RESOURCE_SHORTAGE:
-                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                         "Channel open failure (resource shortage)");
+                reason = "Channel open failure (resource shortage)";
                 break;
             default:
-                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
-                         "Channel open failure");
+                reason = "Channel open failure";
             }
+
+            /* the server's description, such as why a direct-tcpip connect
+               failed, is what explains the failure; it is shown to users, so
+               it is shortened and control characters are replaced */
+            if(session->open_data_len >= 13) {
+                size_t text_len = ssh2_ntohu32(session->open_data + 9);
+                const unsigned char *text = session->open_data + 13;
+                if(text_len <= session->open_data_len - 13) {
+                    size_t i;
+                    if(text_len > sizeof(description) - 1)
+                        text_len = sizeof(description) - 1;
+                    for(i = 0; i < text_len; i++) {
+                        unsigned char ch = text[i];
+                        description[i] = (ch < 0x20 || ch == 0x7f) ? '?' :
+                                         (char)ch;
+                    }
+                    description_len = text_len;
+                }
+            }
+            description[description_len] = '\0';
+
+            if(description_len > 0) {
+                char errbuf[300];
+                ssh2_snprintf(errbuf, sizeof(errbuf), "%s: %s", reason,
+                              description);
+                ssh2_err_flags(session, LIBSSH2_ERROR_CHANNEL_FAILURE,
+                               errbuf, SSH2_ERR_FLAG_DUP);
+            }
+            else
+                ssh2_err(session, LIBSSH2_ERROR_CHANNEL_FAILURE, reason);
         }
     }
 
