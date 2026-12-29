@@ -123,6 +123,15 @@ libssh2_userauth_failure_methods(LIBSSH2_SESSION *session,
     return session->userauth_failure_methods;
 }
 
+/*
+ *  Cap each userauth input field below the per-call transport
+ *  limit. Bounds packet-size arithmetic to prevent size_t wrap
+ *  and undersized allocations on 32-bit (or any) platforms.
+ *  Packets with multiple near-cap fields may still exceed the
+ *  transport limit and be rejected later with LIBSSH2_ERROR_INVAL.
+ */
+#define MAX_INPUT_LEN (MAX_SSH_PACKET_LEN - 0x100)
+
 /* userauth_list
  *
  * List authentication methods
@@ -148,6 +157,12 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
         /* Zero the whole thing out */
         memset(&session->userauth_list_packet_requirev_state, 0,
                sizeof(session->userauth_list_packet_requirev_state));
+
+        if(username_len > UINT32_MAX - 27) {
+            _libssh2_error(session, LIBSSH2_ERROR_PROTO,
+                           "username_len out of bounds");
+            return NULL;
+        }
 
         session->userauth_list_data_len = username_len + 27;
 
@@ -388,6 +403,11 @@ userauth_password(LIBSSH2_SESSION *session,
          * 40 = packet_type(1) + username_len(4) + service_len(4) +
          * service(14)"ssh-connection" + method_len(4) + method(8)"password" +
          * chgpwdbool(1) + password_len(4) */
+        if(username_len > UINT32_MAX - 40) {
+            return _libssh2_error(session, LIBSSH2_ERROR_PROTO,
+                                  "username_len out of bounds");
+        }
+
         session->userauth_pswd_data_len = username_len + 40;
 
         session->userauth_pswd_data0 =
@@ -533,7 +553,7 @@ password_response:
                         }
 
                         /* basic data_len + newpw_len(4) */
-                        if(username_len + password_len + 44 <= UINT_MAX) {
+                        if(username_len <= UINT32_MAX - password_len - 44) {
                             session->userauth_pswd_data_len =
                                 username_len + password_len + 44;
                             s = session->userauth_pswd_data =
@@ -1143,6 +1163,18 @@ userauth_hostbased_fromfile(LIBSSH2_SESSION *session,
                 return rc;
         }
 
+        if(username_len > MAX_INPUT_LEN ||
+           session->userauth_host_method_len > MAX_INPUT_LEN ||
+           hostname_len > MAX_INPUT_LEN ||
+           local_username_len > MAX_INPUT_LEN ||
+           pubkeydata_len > MAX_INPUT_LEN) {
+            LIBSSH2_FREE(session, session->userauth_host_method);
+            session->userauth_host_method = NULL;
+            LIBSSH2_FREE(session, pubkeydata);
+            return _libssh2_error(session, LIBSSH2_ERROR_INVAL,
+                                  "username length too large");
+        }
+
         /*
          * 52 = packet_type(1) + username_len(4) + servicename_len(4) +
          * service_name(14)"ssh-connection" + authmethod_len(4) +
@@ -1430,17 +1462,22 @@ size_t plain_method(char *method, size_t method_len)
  */
 static int is_version_less_than_78(const char *version)
 {
-    char *endptr = NULL;
+    char *endptr_major = NULL;
+    char *endptr_minor = NULL;
     long major = 0;
-    int minor = 0;
+    long minor = 0;
 
     if(!version)
         return 0;
 
-    major = strtol(version, &endptr, 10);
-    if(!endptr || *endptr != '.')
+    major = strtol(version, &endptr_major, 10);
+    if(!endptr_major || *endptr_major != '.')
         return 0; /* Not a valid number */
-    minor = (endptr + 1)[0] - '0';
+
+    minor = strtol(endptr_major + 1, &endptr_minor, 10);
+    if(!endptr_minor || endptr_minor == endptr_major + 1)
+        return 0; /* Not a valid number */
+
     if((major >= 1 && major <= 6) ||
        (major == 7 && minor >= 0 && minor <= 7)) {
         return 1; /* Version is in the specified range */
@@ -1459,7 +1496,6 @@ static int is_version_less_than_78(const char *version)
  * @param key_method_len length of the key method buffer
  * @result error code or zero on success
  */
-
 static int
 _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
                             unsigned char **key_method,
@@ -1475,30 +1511,21 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
     size_t f_len = 0;
     int rc = 0;
     size_t match_len = 0;
-    const size_t suffix_len = 21;
     char *filtered_algs = NULL;
-    const char * const certSuffix = "-cert-v01@openssh.com";
+    const size_t suffix_len = sizeof("-cert-v01@openssh.com") - 1;
+    const char * const suffix = "-cert-v01@openssh.com";
+    const size_t method_len = sizeof("ssh-rsa-cert-v01@openssh.com") - 1;
+    const char * const method = "ssh-rsa-cert-v01@openssh.com";
     const char *remote_banner = NULL;
     const char * const remote_ver_pre = "OpenSSH_";
-    const char *remote_ver_start = NULL;
-    const char *remote_ver = NULL;
-    int SSH_BUG_SIGTYPE = 0;
 
     const char *supported_algs =
-    _libssh2_supported_key_sign_algorithms(session,
-                                           *key_method,
-                                           *key_method_len);
+        _libssh2_supported_key_sign_algorithms(session,
+                                               *key_method, *key_method_len);
 
     if(!supported_algs || !session->server_sign_algorithms) {
         /* no upgrading key algorithm supported, do nothing */
         return LIBSSH2_ERROR_NONE;
-    }
-
-    filtered_algs = LIBSSH2_ALLOC(session, strlen(supported_algs) + 1);
-    if(!filtered_algs) {
-        rc = _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
-                            "Unable to allocate filtered algs");
-        return rc;
     }
 
     /* Set "SSH_BUG_SIGTYPE" flag when the remote server version is OpenSSH 7.7
@@ -1508,16 +1535,24 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
     remote_banner = libssh2_session_banner_get(session);
     /* Extract version information from the banner */
     if(remote_banner) {
-        remote_ver_start = strstr(remote_banner, remote_ver_pre);
+        const char *remote_ver_start = strstr(remote_banner, remote_ver_pre);
         if(remote_ver_start) {
-            remote_ver = remote_ver_start + strlen(remote_ver_pre);
-            SSH_BUG_SIGTYPE = is_version_less_than_78(remote_ver);
-            if(SSH_BUG_SIGTYPE && *key_method_len == 28 &&
-               memcmp(key_method, "ssh-rsa-cert-v01@openssh.com",
-                      *key_method_len)) {
+            const char *remote_ver = remote_ver_start + strlen(remote_ver_pre);
+            int SSH_BUG_SIGTYPE = is_version_less_than_78(remote_ver);
+            if(SSH_BUG_SIGTYPE &&
+               *key_method && *key_method_len == method_len &&
+               memcmp(*key_method, method, method_len) == 0) {
                 return LIBSSH2_ERROR_NONE;
             }
         }
+    }
+
+    filtered_algs = LIBSSH2_ALLOC(session,
+                                  strlen(session->server_sign_algorithms) + 1);
+    if(!filtered_algs) {
+        rc = _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
+                            "Unable to allocate filtered algs");
+        return rc;
     }
 
     s = session->server_sign_algorithms;
@@ -1528,12 +1563,12 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
 
     while(s && *s) {
         p = strchr(s, ',');
-        p_len = (p ? (size_t)(p - s) : strlen(s));
+        p_len = p ? (size_t)(p - s) : strlen(s);
         a = supported_algs;
 
         while(a && *a) {
             f = strchr(a, ',');
-            f_len = (f ? (size_t)(f - a) : strlen(a));
+            f_len = f ? (size_t)(f - a) : strlen(a);
 
             if(f_len == p_len && memcmp(a, s, p_len) == 0) {
 
@@ -1552,26 +1587,21 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
         s = p ? (p + 1) : NULL;
     }
 
-    filtered_algs[i - filtered_algs] = '\0';
+    *i = '\0';
 
-    if(session->sign_algo_prefs) {
-        s = session->sign_algo_prefs;
-    }
-    else {
-        s = supported_algs;
-    }
+    s = session->sign_algo_prefs ? session->sign_algo_prefs : supported_algs;
 
     /* now that we have the possible supported algos, match based on the prefs
        or what is supported by the crypto backend, look for a match */
 
     while(s && *s && !match) {
         p = strchr(s, ',');
-        p_len = (p ? (size_t)(p - s) : strlen(s));
+        p_len = p ? (size_t)(p - s) : strlen(s);
         a = filtered_algs;
 
         while(a && *a && !match) {
             f = strchr(a, ',');
-            f_len = (f ? (size_t)(f - a) : strlen(a));
+            f_len = f ? (size_t)(f - a) : strlen(a);
 
             if(f_len == p_len && memcmp(a, s, p_len) == 0) {
                 /* found a match, upgrade key method */
@@ -1587,14 +1617,13 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
     }
 
     if(match) {
-        if(*key_method_len == 28 &&
-        memcmp(key_method, "ssh-rsa-cert-v01@openssh.com", *key_method_len)) {
-            if(*key_method)
-                LIBSSH2_FREE(session, *key_method);
+        if(*key_method && *key_method_len == method_len &&
+           memcmp(*key_method, method, method_len) == 0) {
+            LIBSSH2_FREE(session, *key_method);
             *key_method = LIBSSH2_ALLOC(session, match_len + suffix_len);
             if(*key_method) {
                 memcpy(*key_method, match, match_len);
-                memcpy(*key_method + match_len, certSuffix, suffix_len);
+                memcpy(*key_method + match_len, suffix, suffix_len);
                 *key_method_len = match_len + suffix_len;
             }
         }
@@ -1607,7 +1636,7 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
                 *key_method_len = match_len;
             }
         }
-        if(!key_method) {
+        if(!*key_method) {
             *key_method_len = 0;
             rc = _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
                                 "Unable to allocate key method upgrade");
@@ -1619,8 +1648,7 @@ _libssh2_key_sign_algorithm(LIBSSH2_SESSION *session,
                             "No signing signature matched");
     }
 
-    if(filtered_algs)
-        LIBSSH2_FREE(session, filtered_algs);
+    LIBSSH2_FREE(session, filtered_algs);
 
     return rc;
 }
@@ -1657,6 +1685,17 @@ retry_auth:
             return _libssh2_error(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
                                   "Invalid public key, too short");
 
+        /*
+         * Cap caller-supplied input lengths early, before any allocation
+         * derived from them. This bounds packet-size arithmetic and the
+         * method-length parse below.
+         */
+        if(username_len > MAX_INPUT_LEN ||
+           pubkeydata_len > MAX_INPUT_LEN)
+            return _libssh2_error(session, LIBSSH2_ERROR_INVAL,
+                                  "input length exceeds maximum "
+                                  "allowed size");
+
         /* Zero the whole thing out */
         memset(&session->userauth_pblc_packet_requirev_state, 0,
                sizeof(session->userauth_pblc_packet_requirev_state));
@@ -1670,7 +1709,8 @@ retry_auth:
         if(!session->userauth_pblc_method) {
             session->userauth_pblc_method_len = _libssh2_ntohu32(pubkeydata);
 
-            if(session->userauth_pblc_method_len > pubkeydata_len - 4)
+            if(session->userauth_pblc_method_len > MAX_INPUT_LEN ||
+               session->userauth_pblc_method_len > pubkeydata_len - 4)
                 /* the method length cannot be longer than the entire passed
                    in data, so we use this to detect crazy input data */
                 return _libssh2_error(session,
@@ -2272,6 +2312,11 @@ userauth_keyboard_interactive(LIBSSH2_SESSION * session,
         /* Zero the whole thing out */
         memset(&session->userauth_kybd_packet_requirev_state, 0,
                sizeof(session->userauth_kybd_packet_requirev_state));
+
+        if(username_len > MAX_INPUT_LEN) {
+            return _libssh2_error(session, LIBSSH2_ERROR_INVAL,
+                                  "username length too large");
+        }
 
         session->userauth_kybd_packet_len =
             1                   /* byte    SSH_MSG_USERAUTH_REQUEST */

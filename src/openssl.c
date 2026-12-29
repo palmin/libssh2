@@ -2445,7 +2445,7 @@ gen_publickey_from_sk_ed25519_openssh_priv_data(LIBSSH2_SESSION *session,
         if(*handle_len > 0) {
             *key_handle = LIBSSH2_ALLOC(session, *handle_len);
 
-            if(key_handle) {
+            if(key_handle && *key_handle) {
                 memcpy((void *)LIBSSH2_UNCONST(*key_handle),
                        handle, *handle_len);
             }
@@ -2531,12 +2531,12 @@ clean_exit:
         LIBSSH2_FREE(session, key);
 
     if(application && *application) {
-        LIBSSH2_FREE(session, (void *)application);
+        LIBSSH2_FREE(session, (void *)LIBSSH2_UNCONST(*application));
         *application = NULL;
     }
 
     if(key_handle && *key_handle) {
-        LIBSSH2_FREE(session, (void *)key_handle);
+        LIBSSH2_FREE(session, (void *)LIBSSH2_UNCONST(*key_handle));
         *key_handle = NULL;
     }
 
@@ -3489,7 +3489,7 @@ _libssh2_ecdsa_sign(LIBSSH2_SESSION * session, libssh2_ecdsa_ctx * ec_ctx,
     }
 
     out_buffer_len = EVP_PKEY_get_size(ec_ctx);
-    temp_buffer = LIBSSH2_ALLOC(session, out_buffer_len);
+    temp_buffer = OPENSSL_malloc(out_buffer_len);
     if(!temp_buffer) {
         goto clean_exit;
     }
@@ -4368,11 +4368,7 @@ gen_publickey_from_sk_ecdsa_openssh_priv_data(LIBSSH2_SESSION *session,
 
         LIBSSH2_FREE(session, *pubkeydata);
         *pubkeydata_len = key_len;
-
-        if(pubkeydata)
-            *pubkeydata = key;
-        else if(key)
-            LIBSSH2_FREE(session, key);
+        *pubkeydata = key;
     }
 
     if(ec_ctx)
