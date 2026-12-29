@@ -963,6 +963,8 @@ static int session_free(LIBSSH2_SESSION *session)
         SSH2_FREE(session, session->userauth_list_data);
     if(session->userauth_banner)
         SSH2_FREE(session, session->userauth_banner);
+    if(session->userauth_failure_methods)
+        SSH2_FREE(session, session->userauth_failure_methods);
     if(session->userauth_pswd_data)
         SSH2_FREE(session, session->userauth_pswd_data);
     if(session->userauth_pswd_newpw)

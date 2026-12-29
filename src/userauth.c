@@ -51,6 +51,67 @@
  */
 #define MAX_INPUT_LEN (MAX_SSH_PACKET_LEN - 0x100)
 
+/* forget what answered an earlier request, as a new userauth request starts */
+static void userauth_failure_reset(LIBSSH2_SESSION *session)
+{
+    if(session->userauth_failure_methods)
+        SSH2_SAFEFREE(session, session->userauth_failure_methods);
+    session->userauth_failure_partial = 0;
+}
+
+/* keep what a reply to a userauth request says when it is an
+   SSH_MSG_USERAUTH_FAILURE: byte 51, name-list of the methods that can
+   continue, boolean partial success (RFC 4252 5.1). Every failure carries
+   them, so an application need not ask with another "none" request, which
+   OpenSSH counts as a failed attempt against MaxAuthTries, and can tell a
+   method that worked but was not enough from one that was refused */
+static void userauth_failure_record(LIBSSH2_SESSION *session,
+                                    unsigned char *data, size_t data_len)
+{
+    struct string_buf buf;
+    unsigned char *methods = NULL;
+    size_t methods_len = 0;
+    unsigned char partial = 0;
+
+    userauth_failure_reset(session);
+    if(!data || data_len < 1 || data[0] != SSH_MSG_USERAUTH_FAILURE)
+        return;
+
+    buf.data = data;
+    buf.dataptr = buf.data + 1;
+    buf.len = data_len;
+    if(ssh2_get_string(&buf, &methods, &methods_len) ||
+       ssh2_get_boolean(&buf, &partial))
+        return;
+
+    session->userauth_failure_methods = SSH2_ALLOC(session, methods_len + 1);
+    if(!session->userauth_failure_methods)
+        return;
+    if(methods_len)
+        memcpy(session->userauth_failure_methods, methods, methods_len);
+    session->userauth_failure_methods[methods_len] = '\0';
+    session->userauth_failure_partial = partial ? 1 : 0;
+    ssh2_deb((session, LIBSSH2_TRACE_AUTH,
+              "Authentications that can continue: %s%s",
+              session->userauth_failure_methods,
+              partial ? " (partial success)" : ""));
+}
+
+/*
+ * What the reply to the last userauth request said when it was a failure
+ */
+const char *libssh2_userauth_failure_methods(LIBSSH2_SESSION *session,
+                                             int *partial_success)
+{
+    if(partial_success)
+        *partial_success = 0;
+    if(!session || !session->userauth_failure_methods)
+        return NULL;
+    if(partial_success)
+        *partial_success = session->userauth_failure_partial;
+    return session->userauth_failure_methods;
+}
+
 /*
  * List authentication methods
  * Yields successful login if "none" happens to be allowable for this user
@@ -75,6 +136,8 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
 
     if(session->userauth_list_state == ssh2_NB_state_idle) {
         size_t data_len;
+
+        userauth_failure_reset(session);
 
         /* Zero the whole thing out */
         memset(&session->userauth_list_packet_requirev_state, 0,
@@ -212,6 +275,8 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
             return NULL;
         }
 
+        userauth_failure_record(session, session->userauth_list_data,
+                                session->userauth_list_data_len);
         methods_len = ssh2_ntohu32(session->userauth_list_data + 1);
         if(methods_len >= session->userauth_list_data_len - 5) {
             SSH2_SAFEFREE(session, session->userauth_list_data);
@@ -305,6 +370,8 @@ static int userauth_password(LIBSSH2_SESSION *session,
     size_t data_len;
 
     if(session->userauth_pswd_state == ssh2_NB_state_idle) {
+        userauth_failure_reset(session);
+
         /* Zero the whole thing out */
         memset(&session->userauth_pswd_packet_requirev_state, 0,
                sizeof(session->userauth_pswd_packet_requirev_state));
@@ -406,9 +473,14 @@ password_response:
                     SSH_MSG_USERAUTH_FAILURE) {
                 ssh2_deb((session, LIBSSH2_TRACE_AUTH,
                           "Password authentication failed"));
+                userauth_failure_record(session, session->userauth_pswd_data,
+                                        session->userauth_pswd_data_len);
                 SSH2_SAFEFREE(session, session->userauth_pswd_data);
                 session->userauth_pswd_state = ssh2_NB_state_idle;
                 return ssh2_err(session, LIBSSH2_ERROR_AUTHENTICATION_FAILED,
+                                session->userauth_failure_partial ?
+                                "Password accepted, further "
+                                "authentication required" :
                                 "Authentication failed (username/password)");
             }
 
@@ -912,6 +984,8 @@ static int userauth_hostbased_fromfile(LIBSSH2_SESSION *session,
         unsigned char buf[5];
         struct iovec datavec[4];
 
+        userauth_failure_reset(session);
+
         /* Zero the whole thing out */
         memset(&session->userauth_host_packet_requirev_state, 0,
                sizeof(session->userauth_host_packet_requirev_state));
@@ -1083,6 +1157,9 @@ static int userauth_hostbased_fromfile(LIBSSH2_SESSION *session,
         if(rc || data_len < 1)
             return ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
                             "Auth failed");
+
+        userauth_failure_record(session, session->userauth_host_data,
+                                data_len);
 
         if(session->userauth_host_data[0] == SSH_MSG_USERAUTH_SUCCESS) {
             ssh2_deb((session, LIBSSH2_TRACE_AUTH,
@@ -1383,6 +1460,8 @@ retry_auth:
     auth_attempts++;
 
     if(session->userauth_pblc_state == ssh2_NB_state_idle) {
+        userauth_failure_reset(session);
+
         /*
          * The call to ssh2_ntohu32() later relies on pubkeydata having at
          * least 4 valid bytes containing the length of the method name.
@@ -1550,6 +1629,8 @@ retry_auth:
 
         if(session->userauth_pblc_data[0] == SSH_MSG_USERAUTH_FAILURE) {
             /* This public key is not allowed for this user on this server */
+            userauth_failure_record(session, session->userauth_pblc_data,
+                                    session->userauth_pblc_data_len);
             SSH2_SAFEFREE(session, session->userauth_pblc_data);
             SSH2_SAFEFREE(session, session->userauth_pblc_packet);
             SSH2_SAFEFREE(session, session->userauth_pblc_method);
@@ -1708,10 +1789,16 @@ retry_auth:
         return 0;
     }
 
-    /* This public key is not allowed for this user on this server */
+    /* This public key is not allowed for this user on this server, or it
+       was but the server needs more (partial success) */
+    userauth_failure_record(session, session->userauth_pblc_data,
+                            session->userauth_pblc_data_len);
     SSH2_SAFEFREE(session, session->userauth_pblc_data);
     session->userauth_pblc_state = ssh2_NB_state_idle;
     return ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
+                    session->userauth_failure_partial ?
+                    "Public key accepted, further authentication "
+                    "required" :
                     "Invalid signature for supplied public key, or bad "
                     "username/public key combination");
 }
@@ -1870,6 +1957,7 @@ static int userauth_keyboard_interactive(
     size_t packet_len;
 
     if(session->userauth_kybd_state == ssh2_NB_state_idle) {
+        userauth_failure_reset(session);
         session->userauth_kybd_auth_name = NULL;
         session->userauth_kybd_auth_instruction = NULL;
         session->userauth_kybd_num_prompts = 0;
@@ -1971,9 +2059,14 @@ static int userauth_keyboard_interactive(
             if(session->userauth_kybd_data[0] == SSH_MSG_USERAUTH_FAILURE) {
                 ssh2_deb((session, LIBSSH2_TRACE_AUTH,
                           "Keyboard-interactive authentication failed"));
+                userauth_failure_record(session, session->userauth_kybd_data,
+                                        session->userauth_kybd_data_len);
                 SSH2_SAFEFREE(session, session->userauth_kybd_data);
                 session->userauth_kybd_state = ssh2_NB_state_idle;
                 return ssh2_err(session, LIBSSH2_ERROR_AUTHENTICATION_FAILED,
+                                session->userauth_failure_partial ?
+                                "Keyboard-interactive accepted, further "
+                                "authentication required" :
                                 "Authentication failed "
                                 "(keyboard-interactive)");
             }
