@@ -414,6 +414,9 @@ int ssh2_transport_read(LIBSSH2_SESSION *session)
     unsigned int auth_len = 0; /* length of the authentication tag */
     const struct mac_method *remote_mac = NULL; /* The remote MAC, if used */
 
+    if(session->keys_failed)
+        return LIBSSH2_ERROR_SOCKET_DISCONNECT;
+
     block[4] = 0;
 
     /* default clear the bit */
@@ -973,9 +976,15 @@ static int transport_send_existing(LIBSSH2_SESSION *session,
     }
     else if(rc < 0) {
         /* nothing was sent */
-        if(rc != -EAGAIN)
-            /* send failure! */
+        if(rc != -EAGAIN) {
+            /* send failure! Nothing can complete the packet now, and keeping
+               it would have every other packet told to try again, such as
+               those that close channels, rather than fail as this one */
+            p->odata = NULL;
+            p->olen = 0;
+            p->ototal_num = 0;
             return LIBSSH2_ERROR_SOCKET_SEND;
+        }
 
         session->socket_block_directions |= LIBSSH2_SESSION_BLOCK_OUTBOUND;
         return LIBSSH2_ERROR_EAGAIN;
@@ -1006,9 +1015,7 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
                         const unsigned char *data, size_t data_len,
                         const unsigned char *data2, size_t data2_len)
 {
-    int blocksize =
-        (session->state & SSH2_STATE_NEWKEYS) ?
-        session->local.crypt->blocksize : 8;
+    int blocksize;
     ssize_t padding_length;
     size_t packet_length;
     ssize_t total_length;
@@ -1028,6 +1035,9 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
     size_t orgdata_len = data_len;
     size_t crypt_offset, etm_crypt_offset;
 
+    if(session->keys_failed)
+        return LIBSSH2_ERROR_SOCKET_DISCONNECT;
+
     transport_debugdump(session, "ssh2_transport_send() plain",
                         data, data_len);
     if(data2)
@@ -1040,10 +1050,31 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
      * rejects a different data pointer with EAGAIN). If rekey runs first,
      * a packet caught mid-send when rekey starts can never be flushed and
      * the session deadlocks. RFC 4253 7.1 requires completing the in-flight
-     * packet; only NEW packets are withheld, which the rekey redirect (reached
-     * only once nothing is pending) still does.
+     * packet; only NEW packets are withheld, which the rekey redirect still
+     * does.
      *
-     * transport_send_existing() only sanity-checks data and data_len, not
+     * The pending packet may also be one of the key exchange itself, such as
+     * the KEXINIT, which only the key exchange can complete. A caller with
+     * another packet must therefore continue the key exchange rather than be
+     * told to try again, or a session that only writes deadlocks too.
+     *
+     * If the last read operation was interrupted in the middle of a key
+     * exchange, we must complete that key exchange before writing further
+     * *new* data. See the similar block in ssh2_transport_read().
+     */
+    if(session->state & SSH2_STATE_EXCHANGING_KEYS &&
+       !(session->state & SSH2_STATE_KEX_ACTIVE) &&
+       !(p->olen && data == p->odata && data_len == p->olen)) {
+        /* Do not write any new packets if we are still in the middle of a key
+         * exchange. */
+        ssh2_deb((session, LIBSSH2_TRACE_TRANS, "Redirecting into the"
+                  " key re-exchange from ssh2_transport_send()"));
+        rc = ssh2_kex_exchange(session, 1, &session->startup_key_state);
+        if(rc)
+            return rc;
+    }
+
+    /* transport_send_existing() only sanity-checks data and data_len, not
      * data2/data2_len.
      */
     rc = transport_send_existing(session, data, data_len, &ret);
@@ -1056,23 +1087,10 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
         /* set by transport_send_existing() if data was sent */
         return rc;
 
-    /*
-     * If the last read operation was interrupted in the middle of a key
-     * exchange, we must complete that key exchange before writing further
-     * *new* data. See the similar block in ssh2_transport_read().
-     */
-    if(session->state & SSH2_STATE_EXCHANGING_KEYS &&
-       !(session->state & SSH2_STATE_KEX_ACTIVE)) {
-        /* Do not write any new packets if we are still in the middle of a key
-         * exchange. */
-        ssh2_deb((session, LIBSSH2_TRACE_TRANS, "Redirecting into the"
-                  " key re-exchange from ssh2_transport_send()"));
-        rc = ssh2_kex_exchange(session, 1, &session->startup_key_state);
-        if(rc)
-            return rc;
-    }
-
+    /* read only now, as completing the key exchange above may have changed
+       the cipher */
     encrypted = (session->state & SSH2_STATE_NEWKEYS) ? 1 : 0;
+    blocksize = encrypted ? session->local.crypt->blocksize : 8;
 
     if(encrypted && session->local.crypt &&
        CRYPT_FLAG_L(session, SSH2_CRYPT_FLAG_REQUIRES_FULL_PACKET))

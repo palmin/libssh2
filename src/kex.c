@@ -181,29 +181,12 @@ static int kex_proc_hostkey(LIBSSH2_SESSION *session, struct string_buf *buf,
     return 0;
 }
 
-static int kex_finish(LIBSSH2_SESSION *session,
-                      struct kmdhgGPshakex_state *exchange_state,
-                      ssh2_hash_alg hash_alg, size_t digest_len)
+/* takes the methods and keys agreed on into use; on failure some of the
+   methods may have no keys, or be missing */
+static int kex_use_new_keys(LIBSSH2_SESSION *session,
+                            struct kmdhgGPshakex_state *exchange_state,
+                            ssh2_hash_alg hash_alg, size_t digest_len)
 {
-    int rc;
-    rc = ssh2_packet_require(session, SSH_MSG_NEWKEYS,
-                             &exchange_state->tmp,
-                             &exchange_state->tmp_len, 0, NULL, 0,
-                             &exchange_state->req_state);
-    if(rc == LIBSSH2_ERROR_EAGAIN)
-        return rc;
-    if(rc)
-        return ssh2_err(session, rc, "Timed out waiting for NEWKEYS");
-
-    /* The first key exchange has been performed,
-       switch to active crypt/comp/mac mode */
-    session->state |= SSH2_STATE_NEWKEYS;
-    ssh2_deb((session, LIBSSH2_TRACE_KEX, "Received NEWKEYS message"));
-
-    /* This actually ends up being packet_type(1)
-       for this packet type anyway */
-    SSH2_FREE(session, exchange_state->tmp);
-
     if(!session->session_id) {
         session->session_id = SSH2_ALLOC(session, digest_len);
         if(!session->session_id)
@@ -363,6 +346,36 @@ static int kex_finish(LIBSSH2_SESSION *session,
               "Server to Client compression initialized"));
 
     return 0;
+}
+
+static int kex_finish(LIBSSH2_SESSION *session,
+                      struct kmdhgGPshakex_state *exchange_state,
+                      ssh2_hash_alg hash_alg, size_t digest_len)
+{
+    int rc;
+    rc = ssh2_packet_require(session, SSH_MSG_NEWKEYS,
+                             &exchange_state->tmp,
+                             &exchange_state->tmp_len, 0, NULL, 0,
+                             &exchange_state->req_state);
+    if(rc == LIBSSH2_ERROR_EAGAIN)
+        return rc;
+    if(rc)
+        return ssh2_err(session, rc, "Timed out waiting for NEWKEYS");
+
+    /* The first key exchange has been performed,
+       switch to active crypt/comp/mac mode */
+    session->state |= SSH2_STATE_NEWKEYS;
+    ssh2_deb((session, LIBSSH2_TRACE_KEX, "Received NEWKEYS message"));
+
+    /* This actually ends up being packet_type(1)
+       for this packet type anyway */
+    SSH2_FREE(session, exchange_state->tmp);
+
+    rc = kex_use_new_keys(session, exchange_state, hash_alg, digest_len);
+    if(rc)
+        /* closing the session must not use what is only half set up */
+        session->keys_failed = 1;
+    return rc;
 }
 
 static void kex_diffie_hellman_state_cleanup(

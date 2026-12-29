@@ -797,6 +797,9 @@ struct _LIBSSH2_SESSION {
     /* Actual I/O socket */
     libssh2_socket_t socket_fd;
     int socket_state;
+    /* taking new keys into use failed halfway, so that nothing can be sent
+       or read any more */
+    int keys_failed;
     int socket_block_directions;
     int socket_prev_blockstate; /* stores the state of the socket blockiness
                                    when libssh2_session_handshake()
