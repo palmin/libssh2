@@ -1225,6 +1225,11 @@ void ssh2_userauth_plain_method(char *method)
         static const char new_method[] = "sk-ecdsa-sha2-nistp256@openssh.com";
         memcpy(method, new_method, sizeof(new_method));
     }
+    /* P-384 security keys, which OpenSSH takes from 10.7 */
+    else if(!strcmp("sk-ecdsa-sha2-nistp384-cert-v01@openssh.com", method)) {
+        static const char new_method[] = "sk-ecdsa-sha2-nistp384@openssh.com";
+        memcpy(method, new_method, sizeof(new_method));
+    }
     else if(!strcmp("sk-ssh-ed25519-cert-v01@openssh.com", method)) {
         static const char new_method[] = "sk-ssh-ed25519@openssh.com";
         memcpy(method, new_method, sizeof(new_method));
@@ -1721,12 +1726,32 @@ retry_auth:
         if(!strcmp(session->userauth_pblc_method,
                    "sk-ecdsa-sha2-nistp256@openssh.com") ||
            !strcmp(session->userauth_pblc_method,
+                   "sk-ecdsa-sha2-nistp384@openssh.com") ||
+           !strcmp(session->userauth_pblc_method,
                    "sk-ssh-ed25519@openssh.com")) {
-            ssh2_store_u32(&s, (uint32_t)(4 + method_len +
-                                          sig_len));
-            ssh2_store_str(&s, session->userauth_pblc_method, method_len);
-            memcpy(s, sig, sig_len);
-            s += sig_len;
+            /* allow sign callback to override the signature method name
+               by prepending it as a string (e.g. for webauthn signatures) */
+            const void *sig_method = session->userauth_pblc_method;
+            size_t sig_method_len = method_len;
+            const unsigned char *sig_data = sig;
+            size_t sig_data_len = sig_len;
+
+            if(sig_len > 13) {
+                uint32_t first_len = ssh2_ntohu32(sig);
+                if(first_len > 9 && first_len <= sig_len - 4 &&
+                   memcmp(sig + 4, "webauthn-", 9) == 0) {
+                    sig_method = sig + 4;
+                    sig_method_len = first_len;
+                    sig_data = sig + 4 + first_len;
+                    sig_data_len = sig_len - 4 - first_len;
+                }
+            }
+
+            ssh2_store_u32(&s, (uint32_t)(4 + sig_method_len +
+                                          sig_data_len));
+            ssh2_store_str(&s, sig_method, sig_method_len);
+            memcpy(s, sig_data, sig_data_len);
+            s += sig_data_len;
         }
         else {
             ssh2_store_u32(&s, (uint32_t)(4 + method_len +
