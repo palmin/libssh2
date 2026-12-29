@@ -844,8 +844,12 @@ static int diffie_hellman_sha_algo(LIBSSH2_SESSION *session,
         }
 
         /* Compute the shared secret */
-        libssh2_dh_secret(&exchange_state->x, exchange_state->k,
-                          exchange_state->f, p, exchange_state->ctx);
+        if(libssh2_dh_secret(&exchange_state->x, exchange_state->k,
+                             exchange_state->f, p, exchange_state->ctx)) {
+            ret = _libssh2_error(session, LIBSSH2_ERROR_HOSTKEY_INIT,
+                                 "Invalid DH secret parameters");
+            goto clean_exit;
+        }
         exchange_state->k_value_len = _libssh2_bn_bytes(exchange_state->k) + 5;
         if(_libssh2_bn_bits(exchange_state->k) % 8) {
             /* don't need leading 00 */
@@ -4434,7 +4438,8 @@ static int kex_agree_kex_hostkey(LIBSSH2_SESSION * session, unsigned char *kex,
                 /* We've agreed on a key exchange method,
                  * Can we agree on a hostkey that works with this kex?
                  */
-                if(kex_agree_hostkey(session, method->flags, hostkey,
+                if(method->exchange_keys &&
+                   kex_agree_hostkey(session, method->flags, hostkey,
                                      hostkey_len) == 0) {
                     session->kex = method;
                     if(session->burn_optimistic_kexinit && (kex == q)) {
@@ -4664,7 +4669,7 @@ static int kex_agree_methods(LIBSSH2_SESSION * session, unsigned char *data,
                              size_t data_len)
 {
     unsigned char *kex, *hostkey, *crypt_cs, *crypt_sc, *comp_cs, *comp_sc,
-        *mac_cs, *mac_sc;
+        *mac_cs, *mac_sc, *tmp;
     size_t kex_len, hostkey_len, crypt_cs_len, crypt_sc_len, comp_cs_len;
     size_t comp_sc_len, mac_cs_len, mac_sc_len;
     struct string_buf buf;
@@ -4696,6 +4701,12 @@ static int kex_agree_methods(LIBSSH2_SESSION * session, unsigned char *data,
     if(_libssh2_get_string(&buf, &comp_cs, &comp_cs_len))
         return -1;
     if(_libssh2_get_string(&buf, &comp_sc, &comp_sc_len))
+        return -1;
+
+    /* read lang_cs and lang_sc but are unused */
+    if(_libssh2_get_string(&buf, &tmp, NULL))
+        return -1;
+    if(_libssh2_get_string(&buf, &tmp, NULL))
         return -1;
 
     /* If the server sent an optimistic packet, assume that it guessed wrong.
@@ -4877,19 +4888,22 @@ _libssh2_kex_exchange(LIBSSH2_SESSION * session, int reexchange,
         key_state->state = libssh2_NB_state_sent2;
     }
 
-    if(rc == 0 && session->kex && session->kex->exchange_keys) {
-        if(key_state->state == libssh2_NB_state_sent2) {
+    if(rc == 0 && session->kex &&
+       key_state->state == libssh2_NB_state_sent2) {
+        if(session->kex->exchange_keys)
             retcode = session->kex->exchange_keys(session,
                                                   &key_state->key_state_low);
-            if(retcode == LIBSSH2_ERROR_EAGAIN) {
-                session->state &= ~LIBSSH2_STATE_KEX_ACTIVE;
-                return retcode;
-            }
-            else if(retcode) {
-                rc = _libssh2_error(session,
-                                    LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE,
-                                    "Unrecoverable error exchanging keys");
-            }
+        else
+            retcode = LIBSSH2_ERROR_PROTO;  /* No exchange keys present */
+
+        if(retcode == LIBSSH2_ERROR_EAGAIN) {
+            session->state &= ~LIBSSH2_STATE_KEX_ACTIVE;
+            return retcode;
+        }
+        else if(retcode) {
+            rc = _libssh2_error(session,
+                                LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE,
+                                "Unrecoverable error exchanging keys");
         }
     }
 

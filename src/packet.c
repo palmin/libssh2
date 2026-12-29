@@ -143,7 +143,6 @@ packet_queue_listener(LIBSSH2_SESSION * session, unsigned char *data,
                         listen_state->host_len) == 0)) {
                 /* This is our listener */
                 LIBSSH2_CHANNEL *channel = NULL;
-                listen_state->channel = NULL;
 
                 if(listen_state->state == libssh2_NB_state_allocated) {
                     if(listn->queue_maxsize &&
@@ -152,6 +151,15 @@ packet_queue_listener(LIBSSH2_SESSION * session, unsigned char *data,
                         failure_code = SSH_OPEN_RESOURCE_SHORTAGE;
                         _libssh2_debug((session, LIBSSH2_TRACE_CONN,
                                        "Listener queue full, ignoring"));
+                        listen_state->state = libssh2_NB_state_sent;
+                        break;
+                    }
+
+                    if(!listen_state->packet_size) {
+                        _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                                       "Invalid packet size received from "
+                                       "server"));
+                        failure_code = SSH_OPEN_CONNECT_FAILED;
                         listen_state->state = libssh2_NB_state_sent;
                         break;
                     }
@@ -362,7 +370,16 @@ packet_x11_open(LIBSSH2_SESSION * session, unsigned char *data,
 
     if(session->x11) {
         if(x11open_state->state == libssh2_NB_state_allocated) {
+            if(!x11open_state->packet_size) {
+                _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                               "Invalid packet size received from server"));
+                failure_code = SSH_OPEN_CONNECT_FAILED;
+                goto x11_exit;
+            }
+
             channel = LIBSSH2_CALLOC(session, sizeof(LIBSSH2_CHANNEL));
+            x11open_state->channel = channel;
+
             if(!channel) {
                 _libssh2_error(session, LIBSSH2_ERROR_ALLOC,
                                "allocate a channel for new connection");
@@ -526,6 +543,13 @@ packet_authagent_open(LIBSSH2_SESSION * session,
 
     if(session->authagent) {
         if(authagent_state->state == libssh2_NB_state_allocated) {
+            if(!authagent_state->packet_size) {
+                _libssh2_debug((session, LIBSSH2_TRACE_CONN,
+                               "Invalid packet size received from server"));
+                failure_code = SSH_OPEN_CONNECT_FAILED;
+                goto authagent_exit;
+            }
+
             channel = LIBSSH2_ALLOC(session, sizeof(LIBSSH2_CHANNEL));
             authagent_state->channel = channel;
 
@@ -1049,8 +1073,6 @@ libssh2_packet_add_jump_point5:
                  LIBSSH2_CHANNEL_EXTENDED_DATA_IGNORE) &&
                 (msg == SSH_MSG_CHANNEL_EXTENDED_DATA)) {
                 /* Pretend we didn't receive this */
-                LIBSSH2_FREE(session, data);
-
                 _libssh2_debug((session, LIBSSH2_TRACE_CONN,
                               "Ignoring extended data and refunding %ld bytes",
                                (long) (datalen - 13)));
@@ -1070,7 +1092,7 @@ libssh2_packet_add_jump_point5:
 
                 session->packAdd_channelp = channelp;
 
-                /* Adjust the window based on the block we just freed */
+                /* Adjust the window based on the block we ignore */
 libssh2_packet_add_jump_point1:
                 session->packAdd_state = libssh2_NB_state_jump1;
                 rc = _libssh2_channel_receive_window_adjust(session->
@@ -1080,6 +1102,11 @@ libssh2_packet_add_jump_point1:
                 if(rc == LIBSSH2_ERROR_EAGAIN)
                     return rc;
 
+                /* free only now that the window adjust is done: 'data' aliases
+                   session->packet.payload, which the transport layer re-passes
+                   to us if the adjust returns EAGAIN, so an earlier free would
+                   leave that pointer dangling */
+                LIBSSH2_FREE(session, data);
                 session->packAdd_state = libssh2_NB_state_idle;
                 return 0;
             }
@@ -1256,9 +1283,10 @@ libssh2_packet_add_jump_point1:
                                                 "signal name out of bounds");
                         }
                         else if(sig_len > 0) {
+                            if(channelp->exit_signal)
+                                LIBSSH2_FREE(session, channelp->exit_signal);
                             channelp->exit_signal =
                             LIBSSH2_ALLOC(session, sig_len + 1);
-
                             if(channelp->exit_signal) {
                                 memcpy(channelp->exit_signal,
                                        sig_name, sig_len);
@@ -1277,7 +1305,8 @@ libssh2_packet_add_jump_point1:
                                                     "exit signal alloc error");
                             }
                         }
-                        else {
+                        else if(channelp->exit_signal) {
+                            LIBSSH2_FREE(session, channelp->exit_signal);
                             channelp->exit_signal = NULL;
                         }
                     }

@@ -5714,8 +5714,41 @@ _libssh2_dh_key_pair(_libssh2_dh_ctx *dhctx, _libssh2_bn *public,
                      _libssh2_bn_ctx *bnctx)
 {
     /* Generate x and e */
-    BN_rand(*dhctx, group_order * 8 - 1, 0, -1);
-    BN_mod_exp(public, g, *dhctx, p, bnctx);
+    if(!BN_rand(*dhctx, (group_order * 8) - 1, 0, -1) ||
+       !BN_mod_exp(public, g, *dhctx, p, bnctx))
+        return -1;
+    return 0;
+}
+
+static int
+dh_is_valid(_libssh2_bn *f, _libssh2_bn *p)
+{
+    BIGNUM *tmp;
+    int n, i, bits_set;
+
+    if(BN_cmp(f, BN_value_one()) != 1)
+        return -1;  /* f <= 1 */
+
+    tmp = BN_new();
+    if(!tmp)
+        return -4;
+    if(!BN_sub(tmp, p, BN_value_one())) {
+        BN_clear_free(tmp);
+        return -4;
+    }
+    if(BN_cmp(f, tmp) != -1) {
+        BN_clear_free(tmp);
+        return -2;  /* f >= p - 1 (== f > p - 2) */
+    }
+    BN_clear_free(tmp);
+
+    for(i = 0, n = BN_num_bits(f), bits_set = 0; i < n; ++i)
+        if(BN_is_bit_set(f, i))
+            ++bits_set;
+
+    if(bits_set < 4)
+        return -3;
+
     return 0;
 }
 
@@ -5724,8 +5757,12 @@ _libssh2_dh_secret(_libssh2_dh_ctx *dhctx, _libssh2_bn *secret,
                    _libssh2_bn *f, _libssh2_bn *p,
                    _libssh2_bn_ctx *bnctx)
 {
+    if(dh_is_valid(f, p))  /* Verify if parameters are valid */
+        return -1;
+
     /* Compute the shared secret */
-    BN_mod_exp(secret, f, *dhctx, p, bnctx);
+    if(!BN_mod_exp(secret, f, *dhctx, p, bnctx))
+        return -1;
     return 0;
 }
 
