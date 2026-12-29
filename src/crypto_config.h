@@ -3,6 +3,18 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+/* This fork keeps the SHA-1 methods upstream turned off, last in the order
+   they are offered in, as servers with nothing newer are still in use */
+#ifndef LIBSSH2_KEX_SHA1_ENABLE
+#define LIBSSH2_KEX_SHA1_ENABLE
+#endif
+#ifndef LIBSSH2_HMAC_SHA1_ENABLE
+#define LIBSSH2_HMAC_SHA1_ENABLE
+#endif
+#ifndef LIBSSH2_RSA_SHA1_ENABLE
+#define LIBSSH2_RSA_SHA1_ENABLE
+#endif
+
 #ifndef LIBSSH2_MD5_ENABLE
 #undef LIBSSH2_MD5
 #define LIBSSH2_MD5 0
