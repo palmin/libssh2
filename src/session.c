@@ -1823,3 +1823,22 @@ const char *libssh2_session_banner_get(LIBSSH2_SESSION *session)
 
     return session->remote.banner;
 }
+
+/*
+ * The session identifier, the exchange hash of the first key exchange, which
+ * a publickey userauth signature covers; NULL before the first key exchange
+ */
+const unsigned char *libssh2_session_id(LIBSSH2_SESSION *session, size_t *len)
+{
+    if(len)
+        *len = (session && session->session_id) ? session->session_id_len : 0;
+    return session ? session->session_id : NULL;
+}
+
+/*
+ * The server-sig-algs extension the server sent, or NULL
+ */
+const char *libssh2_session_server_sign_algorithms(LIBSSH2_SESSION *session)
+{
+    return session ? session->server_sign_algorithms : NULL;
+}

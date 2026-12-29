@@ -625,6 +625,20 @@ LIBSSH2_API const char *libssh2_hostkey_hash(LIBSSH2_SESSION *session,
 LIBSSH2_API const char *libssh2_session_hostkey(LIBSSH2_SESSION *session,
                                                 size_t *len, int *type);
 
+/* the session identifier, the exchange hash of the first key exchange, which
+   a publickey userauth signature covers; NULL before the first key exchange.
+   It stays valid until the session is freed */
+LIBSSH2_API const unsigned char *libssh2_session_id(LIBSSH2_SESSION *session,
+                                                    size_t *len);
+
+/* the signature algorithms the server accepts for public key
+   authentication, comma separated, from its server-sig-algs extension
+   (RFC 8308), which OpenSSH sends since 7.2 and which names
+   ssh-mldsa44-ed25519 from 10.6; NULL when the server sent none. Known
+   once libssh2_session_handshake has returned */
+LIBSSH2_API const char *libssh2_session_server_sign_algorithms(
+    LIBSSH2_SESSION *session);
+
 LIBSSH2_API int libssh2_session_method_pref(LIBSSH2_SESSION *session,
                                             int method_type,
                                             const char *prefs);
